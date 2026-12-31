@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.venv/
+.DS_Store
+__pycache__/
+data/
+*.json
+.streamlit/secrets.toml
