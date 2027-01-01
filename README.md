@@ -33,7 +33,6 @@ The activity page shares Overview's metric cards, charcoal panels, compact chart
 - `tests/`: calculation and Streamlit page-execution tests
 - `examples/demo_history.json`: small fictional upload fixture
 - `.github/workflows/tests.yml`: test automation on push and pull requests
-- `AI_WORKFLOW.md`: learning exercises and AI-assisted development prompts
 
 ## Run locally on macOS
 
