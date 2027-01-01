@@ -231,3 +231,6 @@ data/
 # Keep the fictional Soundprint fixture tracked; ignore all other JSON exports.
 !examples/demo_history.json
 *.zip
+
+# Local personal learning notes
+/AI_WORKFLOW.md
