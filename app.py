@@ -7,6 +7,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+import recommendations as rec
+
 from analytics import (MAX_ARCHIVE_MEMBERS, MAX_HISTORY_BYTES, MAX_HISTORY_FILES, MAX_HISTORY_ROWS,
                        MAX_UPLOADS, MAX_UPLOAD_BYTES, activity_patterns, artist_summary,
                        compare_windows, daily_trend, discovery_series, enrich,
@@ -277,6 +279,7 @@ st.markdown("""
 .st-key-tracks_rank_panel,
 .st-key-artist_explorer,
 .st-key-artist_summary_panel,
+.st-key-recommendation_panel,
 .st-key-discover_profile,
 .st-key-discover_journey,
 .st-key-discover_recent,
@@ -308,6 +311,7 @@ st.markdown("""
 .st-key-tracks_rank_panel h3,
 .st-key-artist_explorer h3,
 .st-key-artist_summary_panel h3,
+.st-key-recommendation_panel h3,
 .st-key-discover_profile h3,
 .st-key-discover_journey h3,
 .st-key-discover_recent h3,
@@ -424,7 +428,52 @@ st.markdown("""
 }
 
 
-/* Discover: a descriptive profile, compact lists and responsive details. */
+/* Discover: artist recommendations and listening-history insights. */
+.st-key-recommendation_panel {
+    max-width: 100%;
+    container-type: inline-size;
+}
+.st-key-recommendation_panel :is(button, input, [data-baseweb="select"] > div) {
+    min-height: 44px;
+}
+.st-key-recommendation_panel [data-baseweb="select"] {
+    min-width: 0;
+}
+.st-key-rec_preference button { min-height: 44px; }
+.st-key-recommendation_panel [data-testid="stMarkdownContainer"] {
+    overflow-wrap: anywhere;
+}
+[data-testid="stHtml"] .recommendation-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.recommendation-list li {
+    border-bottom: 1px solid #383838;
+}
+.recommendation-list li:last-child { border-bottom: 0; }
+.recommendation-list a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 48px;
+    padding: 8px 0;
+    color: #F5F5F5;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+.recommendation-list a:hover { color: #36C98F; text-decoration: underline; }
+.recommendation-list a:focus-visible { outline: 2px solid #36C98F; outline-offset: 2px; }
+.recommendation-list .recommendation-destination {
+    color: #B3B3B3;
+    font-size: 14px;
+    flex-shrink: 0;
+}
+@container (max-width: 420px) {
+    .recommendation-list a { flex-direction: column; align-items: flex-start; gap: 4px; }
+}
+
 .st-key-discover_profile h3 {
     color: #36C98F;
     font-size: 32px;
@@ -682,7 +731,7 @@ st.markdown("""
     .st-key-activity_weekday, .st-key-activity_sessions,
     .st-key-artists_rank_panel, .st-key-tracks_rank_panel,
     .st-key-artist_explorer, .st-key-artist_summary_panel,
-    .st-key-discover_profile, .st-key-discover_journey,
+    .st-key-recommendation_panel, .st-key-discover_profile, .st-key-discover_journey,
     .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback,
     .st-key-account_source, .st-key-account_coverage,
     .st-key-account_exports, .st-key-account_privacy,
@@ -744,10 +793,10 @@ else:
 st.sidebar.caption("Independent project · Not affiliated with Spotify")
 
 
-def welcome_actions(key_prefix):
+def welcome_actions(key_prefix, primary=True):
     """Exactly one prominent action, plus a quieter import alternative."""
     left, right = st.columns(2)
-    left.button("Explore demo", type="primary", width="stretch", key=key_prefix + "_demo",
+    left.button("Explore demo", type="primary" if primary else "secondary", width="stretch", key=key_prefix + "_demo",
                 on_click=choose_source, args=("demo",))
     right.button("Import listening history", width="stretch", key=key_prefix + "_import",
                  on_click=choose_source, args=("import",))
@@ -1030,6 +1079,97 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
     st.markdown("[Spotify data export reference](https://support.spotify.com/us/article/understanding-your-data/) · [Streamlit upload behavior](https://docs.streamlit.io/knowledge-base/using-streamlit/where-file-uploader-store-when-deleted)")
 
 
+def reset_artist_results():
+    """Never show suggestions tied to a previous artist or preference."""
+    st.session_state.pop("rec_result", None)
+
+
+def reset_artist_search():
+    st.session_state.pop("rec_search", None)
+    st.session_state.pop("rec_seed", None)
+    reset_artist_results()
+
+
+def render_recommendations():
+    """Recommendations use explicit public artist lookups only, independent of filters."""
+    with st.container(key="recommendation_panel"):
+        st.subheader("Find your next favorite")
+        st.write("Choose an artist you enjoy and discover other artists to explore.")
+        query = st.text_input("Search for an artist", key="rec_query", max_chars=rec.MAX_QUERY_LENGTH,
+                              placeholder="e.g. Frank Ocean", on_change=reset_artist_search)
+        search = st.session_state.get("rec_search")
+        # Streamlit can discard widget state when navigating away; reject stale searches.
+        if search is not None and search["query"] != query.strip():
+            reset_artist_search()
+            search = None
+        if st.button("Search artists", key="rec_search_button", icon=":material/search:",
+                     type="primary" if not search or not search.get("artists") else "secondary",
+                     disabled=not query.strip(), width="content"):
+            reset_artist_search()
+            with st.spinner("Searching MusicBrainz…"):
+                try:
+                    search = {"query": query.strip(), "artists": rec.search_artists(query)}
+                except rec.RecommendationError as exc:
+                    search = {"query": query.strip(), "error": str(exc)}
+            st.session_state["rec_search"] = search
+            st.rerun()
+
+        if search:
+            if "error" in search:
+                st.error(search["error"])
+            elif not search["artists"]:
+                st.info("No matching artists found. Try a different spelling or artist.")
+            else:
+                matches = {artist.mbid: artist for artist in search["artists"]}
+                labels = {mbid: artist.name + (f" — {artist.details}" if artist.details else "")
+                          for mbid, artist in matches.items()}
+                # Disambiguate even when the service has identically named records.
+                counts = {label: list(labels.values()).count(label) for label in labels.values()}
+                labels = {mbid: label if counts[label] == 1 else f"{label} ({mbid[:8]})"
+                          for mbid, label in labels.items()}
+                seed = st.selectbox("Choose the matching artist", options=list(matches), index=None,
+                                    format_func=labels.__getitem__, placeholder="Select an artist",
+                                    key="rec_seed", on_change=reset_artist_results)
+                preference = st.segmented_control("Discovery preference", list(rec.MODES), default="Balanced",
+                                                  key="rec_preference", on_change=reset_artist_results)
+                st.caption("Similar: familiar direction · Balanced: a mix · Explore: broader radio selection. "
+                           "Modes use ListenBrainz Radio; results may overlap.")
+                if st.button("Find recommendations", type="primary", icon=":material/explore:",
+                             key="rec_find", disabled=seed is None or preference is None, width="stretch"):
+                    reset_artist_results()
+                    with st.spinner("Finding related artists…"):
+                        try:
+                            result = {"artists": rec.similar_artists(seed, preference)}
+                        except rec.RecommendationError as exc:
+                            result = {"error": str(exc)}
+                    st.session_state["rec_result"] = {"seed": seed, "preference": preference, **result}
+                result = st.session_state.get("rec_result")
+                if result and (result["seed"], result["preference"]) == (seed, preference):
+                    if "error" in result:
+                        st.error(result["error"])
+                    elif not result["artists"]:
+                        st.info("No related artists were returned for this selection. Try another artist or preference.")
+                    else:
+                        st.markdown("**Artists to explore**")
+                        st.caption("Suggestions from ListenBrainz, listed alphabetically, not ranked. "
+                                   "Open an artist's MusicBrainz profile to learn more.")
+                        rows = "".join(
+                            f'<li><a href="{escape(artist.url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                            f'<span>{escape(artist.name)}</span>'
+                            '<span class="recommendation-destination">MusicBrainz ↗</span></a></li>'
+                            for artist in result["artists"]
+                        )
+                        st.html(f'<ul class="recommendation-list" aria-label="Recommended artists">{rows}</ul>')
+        st.caption("Search sends your entered artist name to MusicBrainz. Recommendations send only the selected "
+                   "artist ID and preference to ListenBrainz. Imported listening history is not sent.")
+        with st.expander("How recommendations work"):
+            st.write("These suggestions are based on public ListenBrainz Radio data for your chosen artist, not your "
+                     "listening history. Coverage varies by artist, and suggestions may include artists you already know. "
+                     "This is not a personalized ranking or AI-generated music.")
+            st.markdown("[MusicBrainz artist search](https://musicbrainz.org/doc/MusicBrainz_API/Search/ArtistSearch) · "
+                        "[ListenBrainz Radio API](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html)")
+
+
 # Use the same title sizing and toolbar clearance on every view.
 with st.container(horizontal=True, horizontal_alignment="distribute",
                   vertical_alignment="center", gap="small", key="page_header"):
@@ -1058,6 +1198,10 @@ if not loaded:
         render_import()
     elif section == "Data & account":
         render_account()
+    elif section == "Discover":
+        render_recommendations()
+        st.info("Load a listening history to see your listening insights below.")
+        welcome_actions("empty_page", primary=False)
     else:
         st.info("Load a listening history to explore this page.")
         welcome_actions("empty_page")
@@ -1114,6 +1258,9 @@ if section == "Data & account":
 
 if start is not None and end is not None:
     st.caption(f"{mode} · {start:%b %d, %Y} – {end:%b %d, %Y} · {zone.replace('_', ' ')}")
+if section == "Discover":
+    render_recommendations()
+
 if selection_message:
     if selection_level == "info":
         st.info(selection_message)
@@ -1396,7 +1543,7 @@ elif section == "Discover":
                         for row in favorites.itertuples(index=False)
                     ], "Rediscover favorites")
                 st.caption("Earlier vs latest 30 days, ending on the selected end date. Shows past favorites with at least 25% less listening time.")
-    st.caption("These suggestions revisit your own history. Recommendations for new music are not available yet.")
+    st.caption("These insights revisit your selected listening history; artist recommendations above use your chosen artist only.")
 
     with st.container(key="discover_playback"):
         st.subheader("Playback behavior")

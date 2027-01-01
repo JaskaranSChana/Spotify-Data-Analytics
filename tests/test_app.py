@@ -1,5 +1,8 @@
 import json
 import unittest
+from unittest.mock import patch
+
+import recommendations as rec
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
@@ -193,6 +196,80 @@ class AppTests(unittest.TestCase):
         self.assertNotIn(escape(artist), favorites)
         self.assertNotIn(title, favorites)
         self.assertEqual({m.label: m.value for m in at.metric}["Unique tracks"], "2")
+
+    def test_artist_recommendations_require_explicit_actions_and_reset(self):
+        seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Example Artist", "US group")
+        other = rec.Artist("00000000-0000-4000-8000-000000000002", "Example Artist", "UK singer")
+        suggestion = rec.Artist("00000000-0000-4000-8000-000000000003", "<b>Related & artist</b>")
+        with patch.object(rec, "search_artists", return_value=[seed, other]) as lookup, \
+             patch.object(rec, "similar_artists", return_value=[suggestion]) as recommend:
+            at = self.start()
+            at.radio(key="navigation").set_value("Discover").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("Find your next favorite", [h.value for h in at.subheader])
+            self.assertTrue(at.button(key="rec_search_button").disabled)
+            lookup.assert_not_called()
+            recommend.assert_not_called()
+
+            at.text_input(key="rec_query").set_value("Example Artist").run()
+            lookup.assert_not_called()
+            at.button(key="rec_search_button").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            lookup.assert_called_once_with("Example Artist")
+            recommend.assert_not_called()
+            self.assertTrue(at.button(key="rec_find").disabled)
+            choice = at.selectbox(key="rec_seed")
+            self.assertEqual(choice.options, ["Example Artist — US group", "Example Artist — UK singer"])
+            choice.set_value(other.mbid).run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertFalse(at.button(key="rec_find").disabled)
+            recommend.assert_not_called()
+            at.button(key="rec_find").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            recommend.assert_called_once_with(other.mbid, "Balanced")
+            html = self.ranking_html(at, "Recommended artists")
+            self.assertIn("&lt;b&gt;Related &amp; artist&lt;/b&gt;", html)
+            self.assertNotIn("<b>Related & artist</b>", html)
+            self.assertIn(suggestion.url, html)
+
+            at.get("button_group")[0].set_value("Explore").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertFalse(any("Recommended artists" in e.proto.body for e in at.get("html")))
+            self.assertEqual(recommend.call_count, 1)
+            at.button(key="rec_find").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            recommend.assert_called_with(other.mbid, "Explore")
+            at.selectbox(key="rec_seed").set_value(seed.mbid).run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertFalse(any("Recommended artists" in e.proto.body for e in at.get("html")))
+            at.text_input(key="rec_query").set_value("Another artist").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertFalse(any(b.key == "rec_find" for b in at.button))
+            lookup.assert_called_once_with("Example Artist")
+
+    def test_artist_recommendation_empty_and_error_states(self):
+        seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Example Artist")
+        with patch.object(rec, "search_artists", side_effect=[
+            rec.RecommendationError("MusicBrainz is busy."), [], [seed],
+        ]), patch.object(rec, "similar_artists", side_effect=[
+            rec.RecommendationError("Could not reach ListenBrainz."), [],
+        ]) as recommend:
+            at = self.start()
+            at.radio(key="navigation").set_value("Discover").run()
+            at.text_input(key="rec_query").set_value("Example Artist").run()
+            at.button(key="rec_search_button").click().run()
+            self.assertTrue(any("MusicBrainz is busy" in e.value for e in at.error))
+            at.button(key="rec_search_button").click().run()
+            self.assertTrue(any("No matching artists" in e.value for e in at.info))
+            at.button(key="rec_search_button").click().run()
+            at.selectbox(key="rec_seed").set_value(seed.mbid).run()
+            at.button(key="rec_find").click().run()
+            self.assertTrue(any("Could not reach ListenBrainz" in e.value for e in at.error))
+            at.button(key="rec_find").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertTrue(any("No related artists" in e.value for e in at.info))
+            self.assertFalse(at.error)
+            self.assertEqual(recommend.call_count, 2)
 
     def test_discover_demo_uses_real_metrics_and_history_suggestions(self):
         at = self.start()

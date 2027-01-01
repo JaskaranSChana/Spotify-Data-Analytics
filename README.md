@@ -21,13 +21,14 @@ The activity page shares Overview's metric cards, charcoal panels, compact chart
 | Overview | Listening time, events, unique artists/tracks, active days, streaks, repeat share, daily and monthly trends, equal-window comparison, top rankings |
 | Listening activity | Weekday and local-hour heatmap, busiest weekday and peak listening hour by total minutes, estimated listening sessions, weekday totals, session duration distribution |
 | Artists & tracks | Ranked lists with proportional bars, Minutes/Events switch, top 5–25 selector, individual artist metrics and monthly history, favorite tracks, aggregate CSV export |
-| Discover | Rule-based listening style, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
+| Discover | Artist search and artist suggestions powered by MusicBrainz and ListenBrainz Radio; rule-based listening style, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
 | Data & account | Listening-history source, optional-field coverage counts and bars, ZIP/JSON import review and audit, privacy and metric definitions, aggregate CSV exports, confirmed clear or replacement of imported history |
 
 ## Technology and architecture
 
 - Python 3.12, Pandas, NumPy, Plotly, Streamlit
 - `app.py`: visual presentation, controls, charts and exports
+- `recommendations.py`: public artist search, candidate selection, bounded API requests, and response validation
 - `analytics.py`: data ingestion, cleaning, time-zone conversion, features, grouping and metrics; deliberately independent of Streamlit
 - `.streamlit/config.toml`: theme and file-size settings
 - `tests/`: calculation and Streamlit page-execution tests
@@ -75,21 +76,24 @@ There is no automatic Spotify account sync. The importer operates on user-select
 - Rediscover favorites compares the last two adjacent 30-day calendar windows entirely within the selected date range. Each needs at least 3 active listening days. An earlier top-five artist by time qualifies with at least 10 minutes and 3 events across 2 days in the earlier window and at least a 25% drop in minutes in the latest window. Results are ordered by earlier listening minutes, not predicted preference. Incomplete history or changes in overall listening can affect this comparison; it does not prove a change in taste.
 - Skip and shuffle rates divide true flags by known flags only; standard history might omit these fields. Known private sessions are excluded by default, but missing privacy flags are not proof of public listening.
 - Standard history may not reliably distinguish music from other media. Extended music events missing track/artist metadata are excluded.
-- Genre, mood, audio-feature analysis, recommendations, global listener percentile and official Spotify Wrapped scores are not calculated: the export alone cannot reliably provide them.
+- Genre, mood, audio-feature analysis, global listener percentile and official Spotify Wrapped scores are not calculated: the export alone cannot reliably provide them.
+- Artist recommendations use a manually selected public artist, not the imported history. They are available without loading any history. The Similar, Balanced and Explore controls select the easy, medium and hard modes of ListenBrainz Radio; results can overlap. The app extracts unique artist identities from the returned recording candidates, removes the seed, and lists up to eight names alphabetically. It does not calculate similarity scores, exclude previously heard artists, recommend tracks, or generate music. Coverage varies and either external service can be unavailable.
 
 ## Privacy
 
-For the public deployment use the synthetic demo or a deliberately anonymized fixture. Raw personal history can contain IP addresses, identifiers, timestamps and private-session information. ZIPs can also include unrelated sensitive account files: although the app skips those members, the full archive is uploaded to the server. Streamlit transmits uploaded bytes to the server; using a hosted app is **not** the same as local-only processing. The normalizer selects a limited schema rather than preserving unused fields. No raw history is written to disk by the application or included in its repository. Run locally for sensitive data; review exported aggregates before sharing.
+For the public deployment use the synthetic demo or a deliberately anonymized fixture. Raw personal history can contain IP addresses, identifiers, timestamps and private-session information. ZIPs can also include unrelated sensitive account files: although the app skips those members, the full archive is uploaded to the server. Streamlit transmits uploaded bytes to the server; using a hosted app is **not** the same as local-only processing. The normalizer selects a limited schema rather than preserving unused fields. No raw history is written to disk by the application or included in its repository. Run locally for sensitive data; review exported aggregates before sharing. Artist discovery sends only the artist name manually entered to MusicBrainz when Search artists is pressed, then the chosen public artist ID and preference to ListenBrainz when Find recommendations is pressed. No listening-history rows, account identifiers or uploads are included in those requests. Search results are session-scoped; the app does not persist them or perform background requests.
 
 ## Research and references
 
 - [Spotify: Understanding your data](https://support.spotify.com/us/article/understanding-your-data/) — supported information and extended history fields.
 - [Spotify: 2025 Wrapped methodology](https://newsroom.spotify.com/2025-12-05/wrapped-methodology-explained/) — example of how different metrics answer different listening questions; Soundprint uses its own, separately documented calculations.
+- [MusicBrainz artist search](https://musicbrainz.org/doc/MusicBrainz_API/Search/ArtistSearch), [API rate limiting](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting), and [data licenses](https://musicbrainz.org/doc/About/Data_License) — public artist identities and service requirements.
+- [ListenBrainz Radio API](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html) and [ListenBrainz data](https://listenbrainz.org/data/) — public artist candidates.
 - [Streamlit: upload behavior](https://docs.streamlit.io/knowledge-base/using-streamlit/where-file-uploader-store-when-deleted) and [theming](https://docs.streamlit.io/develop/concepts/configuration/theming) — hosting/privacy and interface configuration.
 
 ## Testing
 
-`python -m unittest discover -s tests -v` verifies units, input formats, privacy-field removal, bad rows, duplicate rows, time zones, sessions, discovery, flags, filters, deterministic demo generation all five demo dashboard pages, the welcome screen, simulated JSON and ZIP uploads, archive limits, cross-file deduplication, review confirmation and invalidation, import errors, and clearing session data. The GitHub Actions workflow runs the test suite automatically if committed.
+`python -m unittest discover -s tests -v` verifies units, input formats, privacy-field removal, bad rows, duplicate rows, time zones, sessions, discovery, flags, filters, deterministic demo generation all five demo dashboard pages, the welcome screen, simulated JSON and ZIP uploads, archive limits, cross-file deduplication, review confirmation and invalidation, import errors, and clearing session data. Artist discovery tests simulate service responses, failures, stale results, and explicit user actions without external requests. The GitHub Actions workflow runs the test suite automatically if committed.
 
 ## Author
 
