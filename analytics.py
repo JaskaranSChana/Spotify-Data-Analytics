@@ -271,15 +271,83 @@ def activity_patterns(heat):
             "hours": hours, "hour_minutes": hour_minutes}
 
 
+def listening_profile(summary):
+    """Descriptive rules for a selected history, not a psychological assessment."""
+    if summary["events"] < 30 or summary["active_days"] < 7:
+        return ("Not enough history yet",
+                "A listening style needs at least 30 listening events across 7 active days. "
+                "Try a wider date range or import more history.")
+    repeat = summary["repeat_share"]
+    if repeat >= 75:
+        title = "The Loyal Listener"
+        description = "You tend to return to the same tracks within this selection."
+    elif repeat <= 35:
+        title = "The Variety Seeker"
+        description = "Most of your listening events are on tracks that appear only once in this selection."
+    else:
+        title = "The Mix Maker"
+        description = "Your selected history combines repeat listening with tracks that appear only once."
+    return title, f"{description} {repeat:.1f}% of events belong to tracks played more than once."
+
+
+def first_observed_artists(full, filtered, start, end):
+    """Artists first observed in the eligible history within the selected dates.
+
+    Only artists with a qualifying filtered event are included. Earliest dates
+    use all eligible records, before artist/date/minimum-duration filters.
+    """
+    first = full.groupby("artist").day.min().rename("first_seen")
+    selected = filtered.groupby("artist").agg(minutes=("minutes", "sum"), events=("track", "size"))
+    selected = selected.join(first)
+    new = selected.loc[selected.first_seen.between(pd.Timestamp(start), pd.Timestamp(end))]
+    return (new.reset_index()
+            .sort_values(["first_seen", "artist"], ascending=[False, True])
+            .reset_index(drop=True))
+
+
 def discovery_series(full, filtered, start, end):
     """First-observed artist within imported eligible history, not first-ever."""
-    first = full.groupby("artist").day.min()
-    artists = filtered.artist.unique()
-    dates = first[first.index.isin(artists)]
-    new = dates[(dates >= pd.Timestamp(start)) & (dates <= pd.Timestamp(end))]
+    new = first_observed_artists(full, filtered, start, end)
     periods = pd.period_range(start, end, freq="M")
-    month_counts = new.dt.to_period("M").value_counts().reindex(periods, fill_value=0).sort_index()
+    month_counts = new.first_seen.dt.to_period("M").value_counts().reindex(periods, fill_value=0).sort_index()
     return pd.DataFrame({"month": month_counts.index.to_timestamp(), "new_artists": month_counts.to_numpy()})
+
+
+def rediscover_artists(filtered, start, end):
+    """Past favorites from adjacent equal 30-day windows, using only selected events.
+
+    The previous period's five leading artists qualify if they have at least
+    ten minutes, three events across two days, and a >=25% minute decline.
+    Both windows need three active days and must fit inside the selected range.
+    Returns (table, status) so limited coverage is not mistaken for no favorites.
+    """
+    columns = ["artist", "previous_minutes", "recent_minutes", "decline_pct"]
+    end = pd.Timestamp(end)
+    recent_start = end - pd.Timedelta(days=29)
+    previous_start = recent_start - pd.Timedelta(days=30)
+    previous_end = recent_start - pd.Timedelta(days=1)
+    if pd.Timestamp(start) > previous_start:
+        return pd.DataFrame(columns=columns), "short_range"
+    prior = filtered.loc[filtered.day.between(previous_start, previous_end)]
+    recent = filtered.loc[filtered.day.between(recent_start, end)]
+    if prior.day.nunique() < 3 or recent.day.nunique() < 3:
+        return pd.DataFrame(columns=columns), "sparse"
+    top = (prior.groupby("artist").agg(previous_minutes=("minutes", "sum"),
+                                      previous_events=("track", "size"),
+                                      previous_days=("day", "nunique")).reset_index()
+           .sort_values(["previous_minutes", "artist"], ascending=[False, True]).head(5))
+    recent_minutes = recent.groupby("artist").minutes.sum()
+    top["recent_minutes"] = top.artist.map(recent_minutes).fillna(0.)
+    top["decline_pct"] = (1 - top.recent_minutes / top.previous_minutes) * 100
+    qualifies = (top.previous_minutes.ge(10) & top.previous_events.ge(3) &
+                 top.previous_days.ge(2) & (top.recent_minutes <= top.previous_minutes * .75))
+    return top.loc[qualifies, columns].reset_index(drop=True), "ok"
+
+
+def end_reason_label(code):
+    """Readable common codes; retain unrecognized codes as distinct categories."""
+    return {"trackdone": "Track completed", "fwdbtn": "Next button",
+            "backbtn": "Previous button"}.get(code, f"Other: {code}")
 
 
 def compare_windows(df, end, days=30):

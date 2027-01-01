@@ -3,7 +3,8 @@ import unittest
 import pandas as pd
 from analytics import (activity_patterns, import_history, make_demo, enrich, filter_history, metrics,
                        daily_trend, hourly_heatmap, discovery_series, longest_streak,
-                       artist_summary, track_summary, known_rate, compare_windows)
+                       artist_summary, track_summary, known_rate, compare_windows,
+                       listening_profile, first_observed_artists, rediscover_artists, end_reason_label)
 
 
 def payload(rows):
@@ -67,6 +68,70 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(discovery_series(full,out,"2026-01-02","2026-01-03").new_artists.sum(), 1)
         self.assertEqual(len(artist_summary(full)), 2)
         self.assertEqual(len(track_summary(full)), 2)
+
+    def test_listening_profile_thresholds_and_small_samples(self):
+        for repeat, expected in [(75, "The Loyal Listener"), (90.6, "The Loyal Listener"),
+                                 (35, "The Variety Seeker"), (0, "The Variety Seeker"),
+                                 (35.1, "The Mix Maker"), (74.9, "The Mix Maker")]:
+            result = listening_profile({"events": 30, "active_days": 7, "repeat_share": repeat})
+            self.assertEqual(result[0], expected)
+            self.assertIn(f"{repeat:.1f}%", result[1])
+        for events, days in [(29, 7), (30, 6), (0, 0)]:
+            self.assertEqual(listening_profile({"events": events, "active_days": days,
+                                                "repeat_share": 90})[0], "Not enough history yet")
+
+    def test_recent_discoveries_use_eligible_first_seen_and_filtered_minutes(self):
+        rows = [basic("2026-01-01 12:00", "Old"),
+                basic("2026-02-01 12:00", "Old"),
+                basic("2026-02-02 12:00", "New", ms=10000),
+                basic("2026-02-03 12:00", "New", ms=120000),
+                basic("2026-02-03 12:01", "Excluded", ms=10000),
+                basic("2026-03-01 12:00", "Latest")]
+        base, _ = import_history([("history.json", payload(rows))])
+        full = enrich(base, "UTC")
+        filtered = filter_history(full, "2026-02-01", "2026-03-31", min_seconds=30)
+        found = first_observed_artists(full, filtered, "2026-02-01", "2026-03-31")
+        self.assertEqual(found.artist.tolist(), ["Latest", "New"])
+        self.assertEqual(found.first_seen.dt.strftime("%Y-%m-%d").tolist(), ["2026-03-01", "2026-02-02"])
+        self.assertEqual(found.minutes.tolist(), [3, 2])
+        self.assertEqual(found.events.tolist(), [1, 1])
+        self.assertEqual(discovery_series(full, filtered, "2026-02-01", "2026-03-31").new_artists.tolist(), [1, 1])
+        only_old = filter_history(full, "2026-02-01", "2026-03-31", ["Old"])
+        self.assertTrue(first_observed_artists(full, only_old, "2026-02-01", "2026-03-31").empty)
+
+    def test_rediscovery_equal_windows_and_thresholds(self):
+        rows = []
+        def add(artist, day, minutes):
+            rows.append({"artist": artist, "day": pd.Timestamp(day), "minutes": minutes, "track": "Track"})
+        for i in (1, 2, 3):
+            add("Declined", f"2026-01-0{i}", 4)
+            add("Absent", f"2026-01-0{i}", 5)
+            add("Steady", f"2026-01-0{i}", 4)
+            add("Small", f"2026-01-0{i}", 3)
+            add("Single day", "2026-01-05", 4)
+            add("Steady", f"2026-02-0{i}", 4)
+        add("Declined", "2026-02-01", 9)
+        # Out-of-window rows must not alter the comparison.
+        add("Declined", "2025-12-31", 100)
+        add("Declined", "2026-03-02", 100)
+        df = pd.DataFrame(rows)
+        found, status = rediscover_artists(df, "2026-01-01", "2026-03-01")
+        self.assertEqual(status, "ok")
+        self.assertEqual(found.artist.tolist(), ["Absent", "Declined"])
+        self.assertEqual(found.previous_minutes.tolist(), [15, 12])
+        self.assertEqual(found.recent_minutes.tolist(), [0, 9])
+        self.assertEqual(found.decline_pct.tolist(), [100, 25])
+        self.assertEqual(rediscover_artists(df, "2026-01-02", "2026-03-01")[1], "short_range")
+        self.assertEqual(rediscover_artists(df[df.artist == "Declined"], "2026-01-01", "2026-03-01")[1], "sparse")
+        steady, status = rediscover_artists(df[df.artist == "Steady"], "2026-01-01", "2026-03-01")
+        self.assertEqual(status, "ok")
+        self.assertTrue(steady.empty)
+
+    def test_end_reason_labels_preserve_unknown_codes(self):
+        self.assertEqual(end_reason_label("trackdone"), "Track completed")
+        self.assertEqual(end_reason_label("fwdbtn"), "Next button")
+        self.assertEqual(end_reason_label("backbtn"), "Previous button")
+        self.assertEqual(end_reason_label("unrecognized"), "Other: unrecognized")
 
     def test_day_gap_and_heatmap(self):
         self.assertEqual(longest_streak(["2026-01-01", "2026-01-02", "2026-01-04"]), 2)
