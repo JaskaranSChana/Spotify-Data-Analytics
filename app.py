@@ -1,4 +1,6 @@
 """Soundprint: an independent, interactive Spotify-history explorer."""
+from html import escape
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -53,6 +55,45 @@ def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_
     fig.update_traces(customdata=top[label].astype(str).tolist(),
                       hovertemplate="%{customdata}<br>%{x:,.1f}<extra></extra>")
     chart(fig, key, height=max(290, 38 * len(top) + 84))
+
+
+def ranking_list(table, metric, n, *, tracks=False, label):
+    """Accessible ranked rows with full names and a bar relative to the leader."""
+    top = table.nlargest(n, metric).copy()
+    if top.empty:
+        st.info("No results for the selected filters.")
+        return
+    maximum = float(top[metric].max())
+    if tracks:
+        # Distinct track identifiers can share both title and artist.
+        duplicate = top.duplicated(["track", "artist"], keep=False)
+        occurrence = top.groupby(["track", "artist"]).cumcount() + 1
+        top["display_name"] = top["track"]
+        top.loc[duplicate, "display_name"] += " [" + occurrence[duplicate].astype(str) + "]"
+    else:
+        top["display_name"] = top["artist"]
+
+    rows = []
+    for rank, (_, row) in enumerate(top.iterrows(), start=1):
+        value = float(row[metric])
+        if metric == "minutes":
+            quantity = "<0.1 min" if 0 < value < 0.05 else f"{value:,.1f} min"
+        else:
+            quantity = f"{int(value):,} " + ("event" if value == 1 else "events")
+        width = min(100.0, max(0.0, 100 * value / maximum)) if maximum > 0 else 0.0
+        name = escape(str(row["display_name"]))
+        detail = f'<span class="rank-artist">{escape(str(row["artist"]))}</span>' if tracks else ""
+        rows.append(
+            '<li class="rank-row">'
+            f'<span class="rank-number" aria-hidden="true">{rank}</span>'
+            f'<div class="rank-name"><span>{name}</span>{detail}'
+            '<div class="rank-meter" aria-hidden="true">'
+            f'<span style="width:{width:.4f}%"></span></div></div>'
+            f'<span class="rank-value">{escape(quantity)}</span></li>'
+        )
+    # Imported artist/track names are untrusted text, never raw HTML.
+    # The only inline style value is a bounded numeric percentage.
+    st.html(f'<ol class="soundprint-ranking" role="list" aria-label="{escape(label, quote=True)}">{"".join(rows)}</ol>')
 
 
 def pct(value):
@@ -215,6 +256,10 @@ st.markdown("""
 .st-key-activity_patterns,
 .st-key-activity_weekday,
 .st-key-activity_sessions,
+.st-key-artists_rank_panel,
+.st-key-tracks_rank_panel,
+.st-key-artist_explorer,
+.st-key-artist_summary_panel,
 .st-key-welcome_panel {
     background: #202020;
     border-radius: 8px;
@@ -231,6 +276,10 @@ st.markdown("""
 .st-key-activity_patterns h3,
 .st-key-activity_weekday h3,
 .st-key-activity_sessions h3,
+.st-key-artists_rank_panel h3,
+.st-key-tracks_rank_panel h3,
+.st-key-artist_explorer h3,
+.st-key-artist_summary_panel h3,
 .st-key-welcome_panel h3 {
     padding-block: 0 8px;
     font-size: 24px;
@@ -239,6 +288,107 @@ st.markdown("""
     align-items: stretch;
     margin-bottom: 8px;
 }
+
+/* Artists & tracks: compact controls, ordered rankings and full text labels. */
+.st-key-artist_rank_metric button { min-height: 44px; }
+:is(.st-key-artist_rank_limit, .st-key-artist_explorer_choice) [data-baseweb="select"] > div {
+    min-height: 44px;
+}
+.st-key-artist_rank_controls, .st-key-artist_rankings,
+.st-key-artist_detail_stats, .st-key-artist_detail_charts {
+    container-type: inline-size;
+}
+:is(.st-key-artist_rank_controls, .st-key-artist_rankings,
+    .st-key-artist_detail_stats, .st-key-artist_detail_charts) [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+.st-key-artist_rank_controls [data-testid="stHorizontalBlock"] {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.st-key-artist_detail_stats [data-testid="stHorizontalBlock"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+:is(.st-key-artist_rank_controls, .st-key-artist_rankings,
+    .st-key-artist_detail_stats, .st-key-artist_detail_charts) [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+}
+.st-key-artist_detail_stats [data-testid="stMetricLabel"] p {
+    font-size: 16px;
+}
+.st-key-artist_detail_stats [data-testid="stMetricValue"] {
+    font-size: 32px;
+}
+.st-key-artist_detail_stats :is([data-testid="stMetricLabel"], [data-testid="stMetricValue"]) :is([data-testid="stMarkdownContainer"], p) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
+.soundprint-ranking {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.soundprint-ranking .rank-row {
+    display: grid;
+    grid-template-columns: 2ch minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 16px;
+    padding-block: 16px;
+    border-bottom: 1px solid #343434;
+    font-size: 16px;
+    line-height: 1.5;
+}
+.soundprint-ranking .rank-row:last-child { border-bottom: none; }
+.soundprint-ranking .rank-name {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 500;
+    color: #F5F5F5;
+}
+.soundprint-ranking .rank-number, .soundprint-ranking .rank-artist {
+    color: #B3B3B3;
+    font-weight: 400;
+}
+.soundprint-ranking .rank-artist { font-size: 14px; }
+.soundprint-ranking .rank-value {
+    text-align: end;
+    color: #F5F5F5;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.soundprint-ranking .rank-meter {
+    background: #383838;
+    border-radius: 8px;
+    height: 4px;
+    overflow: hidden;
+}
+.soundprint-ranking .rank-meter span {
+    display: block;
+    height: 100%;
+    background: #36C98F;
+    border-radius: inherit;
+}
+@container (max-width: 720px) {
+    :is(.st-key-artist_rankings, .st-key-artist_detail_charts) [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+@container (max-width: 480px) {
+    :is(.st-key-artist_rank_controls, .st-key-artist_detail_stats) [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .soundprint-ranking .rank-row { column-gap: 8px; }
+    .soundprint-ranking .rank-value { white-space: normal; overflow-wrap: anywhere; max-width: 13ch; }
+}
+
 [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
 @container (max-width: 720px) {
     .st-key-overview_stats [data-testid="stHorizontalBlock"] {
@@ -272,8 +422,11 @@ st.markdown("""
     .st-key-overview_artists_panel, .st-key-overview_tracks_panel,
     .st-key-overview_comparison, .st-key-welcome_panel,
     .st-key-activity_heatmap, .st-key-activity_patterns,
-    .st-key-activity_weekday, .st-key-activity_sessions { padding: 16px; }
-    .st-key-activity_patterns [data-testid="stMetricValue"] { font-size: 24px; }
+    .st-key-activity_weekday, .st-key-activity_sessions,
+    .st-key-artists_rank_panel, .st-key-tracks_rank_panel,
+    .st-key-artist_explorer, .st-key-artist_summary_panel { padding: 16px; }
+    .st-key-activity_patterns [data-testid="stMetricValue"],
+    .st-key-artist_detail_stats [data-testid="stMetricValue"] { font-size: 24px; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -603,34 +756,62 @@ elif section == "Listening activity":
 
 
 elif section == "Artists & tracks":
-    rank = st.radio("Rank by", ["Listening minutes", "Listening events"], horizontal=True)
-    metric = "minutes" if rank == "Listening minutes" else "events"
-    top_n = st.slider("Number of results", min_value=5, max_value=25, value=10, step=5)
-    a, b = st.columns(2)
-    with a:
-        with st.container(border=True):
-            st.subheader("Artist ranking")
-            rank_chart(artists, "artist", "explore_artists", metric=metric, n=top_n)
-    with b:
-        with st.container(border=True):
-            st.subheader("Track ranking")
-            rank_chart(tracks, "label", "explore_tracks", color=MUTED, metric=metric, n=top_n)
-    with st.container(border=True):
-        st.subheader("Explore one artist")
-        chosen = st.selectbox("Artist", artists.artist.tolist())
-        chosen_df = df[df.artist == chosen]
-        a, b = st.columns(2)
+    with st.container(key="artist_rank_controls"):
+        rank_col, limit_col = st.columns([2, 1])
+        with rank_col:
+            rank = st.segmented_control("Rank by", ["Minutes", "Events"], default="Minutes",
+                                        required=True, key="artist_rank_metric")
+        with limit_col:
+            top_n = st.selectbox("Number of results", [5, 10, 15, 20, 25], index=1,
+                                 format_func=lambda n: f"Top {n}", key="artist_rank_limit")
+    metric = "minutes" if rank == "Minutes" else "events"
+    st.caption("Bars are scaled to the leading result in each list.")
+    with st.container(key="artist_rankings"):
+        a, b = st.columns(2, gap="medium")
         with a:
-            artist_daily = daily_trend(chosen_df, start, end)
-            trend = artist_daily.groupby(pd.Grouper(key="date", freq="MS")).minutes.sum().reset_index()
-            chart(px.line(trend, x="date", y="minutes", markers=True, color_discrete_sequence=[ACCENT],
-                          labels={"date":"Month", "minutes":"Minutes"}), "artist_trend")
+            with st.container(key="artists_rank_panel"):
+                st.subheader("Top artists")
+                ranking_list(artists, metric, top_n, label="Top artists")
         with b:
-            rank_chart(track_summary(chosen_df), "label", "artist_tracks", color=LIGHT_GRAY, n=7)
-    st.subheader("Artist summary table")
-    display = artists.rename(columns={"artist":"Artist", "minutes":"Minutes", "events":"Events", "tracks":"Unique tracks", "share_pct":"Time share (%)"}).round(2)
-    st.dataframe(display, hide_index=True, width="stretch")
-    st.download_button("Download artist summary CSV", safe_csv(display), "soundprint_artists.csv", "text/csv")
+            with st.container(key="tracks_rank_panel"):
+                st.subheader("Top tracks")
+                ranking_list(tracks, metric, top_n, tracks=True, label="Top tracks")
+
+    with st.container(key="artist_explorer"):
+        st.subheader("Explore an artist")
+        options = artists.artist.tolist()
+        # When a global filter excludes the previous artist, choose a valid one.
+        if st.session_state.get("artist_explorer_choice") not in options:
+            st.session_state["artist_explorer_choice"] = options[0]
+        chosen = st.selectbox("Artist", options, key="artist_explorer_choice")
+        chosen_df = df[df.artist == chosen]
+        with st.container(key="artist_detail_stats"):
+            items = [
+                ("Listening hours", f"{chosen_df.minutes.sum() / 60:,.1f}"),
+                ("Listening events", f"{len(chosen_df):,}"),
+                ("Unique tracks", f"{chosen_df.track_key.nunique():,}"),
+            ]
+            for col, (label, value) in zip(st.columns(3), items):
+                col.metric(label, value)
+        with st.container(key="artist_detail_charts"):
+            a, b = st.columns(2, gap="medium")
+            with a:
+                st.markdown("**Monthly listening history**")
+                artist_daily = daily_trend(chosen_df, start, end)
+                trend = artist_daily.groupby(pd.Grouper(key="date", freq="MS")).minutes.sum().reset_index()
+                fig = px.line(trend, x="date", y="minutes", markers=True, color_discrete_sequence=[ACCENT],
+                              labels={"date": "Month", "minutes": "Minutes"})
+                fig.update_yaxes(rangemode="tozero")
+                chart(fig, "artist_trend", height=285)
+            with b:
+                st.markdown(f"**Favorite tracks by {metric}**")
+                ranking_list(track_summary(chosen_df), metric, 7, tracks=True, label="Favorite tracks")
+    with st.container(key="artist_summary_panel"):
+        st.subheader("Artist summary table")
+        display = artists.rename(columns={"artist": "Artist", "minutes": "Minutes", "events": "Events",
+                                          "tracks": "Unique tracks", "share_pct": "Time share (%)"}).round(2)
+        st.dataframe(display, hide_index=True, width="stretch")
+        st.download_button("Download artist summary CSV", safe_csv(display), "soundprint_artists.csv", "text/csv")
 
 elif section == "Discover":
     st.caption("Explore listening discovery and behavior. Personalized recommendations are planned, not available yet.")
