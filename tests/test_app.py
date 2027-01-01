@@ -95,6 +95,92 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("No events match your filters" in w.value for w in at.warning))
         self.assertEqual(len(at.metric), 0)
 
+    @staticmethod
+    def ranking_html(at, label):
+        return next(el.proto.body for el in at.get("html") if f'aria-label="{label}"' in el.proto.body)
+
+    def test_artist_rank_controls_and_explorer_demo(self):
+        at = self.start()
+        at.button(key="welcome_demo").click().run()
+        at.radio(key="navigation").set_value("Artists & tracks").run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual(self.ranking_html(at, "Top artists").count('class="rank-row"'), 10)
+        self.assertEqual(self.ranking_html(at, "Top tracks").count('class="rank-row"'), 10)
+        self.assertIn("1,718.8 min", self.ranking_html(at, "Top artists"))
+        self.assertIn("width:100.0000%", self.ranking_html(at, "Top artists"))
+        self.assertEqual(at.selectbox(key="artist_explorer_choice").value, "Lunar Assembly")
+        self.assertEqual({m.label: m.value for m in at.metric},
+                         {"Listening hours": "28.6", "Listening events": "556", "Unique tracks": "47"})
+        at.selectbox(key="artist_rank_limit").set_value(5).run()
+        at.get("button_group")[0].set_value("Events").run()
+        self.assertFalse(at.exception, str(at.exception))
+        for label in ["Top artists", "Top tracks"]:
+            body = self.ranking_html(at, label)
+            self.assertEqual(body.count('class="rank-row"'), 5)
+            self.assertIn("events", body)
+            self.assertNotIn(" min</span>", body)
+        self.assertIn("events", self.ranking_html(at, "Favorite tracks"))
+        self.assertTrue(any(c.proto.id.endswith("-artist_trend") for c in at.get("plotly_chart")))
+        self.assertEqual(at.get("download_button")[0].proto.label, "Download artist summary CSV")
+        self.assertEqual(len(at.dataframe), 1)
+
+    def test_artist_rankings_import_change_order_and_follow_filters(self):
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        at.checkbox(key="consent_1").check().run()
+        records = json.loads((ROOT / "examples" / "demo_history.json").read_text())
+        # More short events make Harbor lead by count, not by minutes.
+        for seconds in (21, 42):
+            row = records[3].copy()
+            row["ts"] = f"2026-06-02T23:01:{seconds:02d}Z"
+            records.append(row)
+        at.get("file_uploader")[0].upload("demo_history.json", json.dumps(records).encode(), "application/json").run()
+        at.button(key="analyze_1").click().run()
+        at.radio(key="navigation").set_value("Artists & tracks").run()
+        self.assertFalse(at.exception, str(at.exception))
+        body = self.ranking_html(at, "Top artists")
+        self.assertLess(body.index("Solstice Arcade"), body.index("Harbor Theory"))
+        self.assertIn("5.0 min", body)
+        at.get("button_group")[0].set_value("Events").run()
+        body = self.ranking_html(at, "Top artists")
+        self.assertLess(body.index("Harbor Theory"), body.index("Solstice Arcade"))
+        self.assertIn("3 events", body)
+        at.selectbox(key="artist_explorer_choice").set_value("Harbor Theory").run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual({m.label: m.value for m in at.metric},
+                         {"Listening hours": "0.0", "Listening events": "3", "Unique tracks": "1"})
+        self.assertIn("Low Light", self.ranking_html(at, "Favorite tracks"))
+        next(m for m in at.multiselect if m.label == "Artists (optional)").set_value(["Juniper Atlas"]).run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual(at.selectbox(key="artist_explorer_choice").value, "Juniper Atlas")
+        self.assertEqual(self.ranking_html(at, "Top artists").count('class="rank-row"'), 1)
+        self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "1")
+        self.assertIn("1 event</span>", self.ranking_html(at, "Top artists"))
+
+    def test_artist_rankings_escape_metadata_and_distinguish_track_ids(self):
+        from html import escape
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        at.checkbox(key="consent_1").check().run()
+        rows = json.loads((ROOT / "examples" / "demo_history.json").read_text())[:3]
+        artist = "<b>Long & " + "name" * 60 + "</b>"
+        title = "<strong>Track & Name</strong>"
+        for row in (rows[0], rows[2]):
+            row["master_metadata_album_artist_name"] = artist
+            row["master_metadata_track_name"] = title
+        rows[2]["spotify_track_uri"] = "demo:track:alternate"
+        at.get("file_uploader")[0].upload("long.json", json.dumps(rows).encode(), "application/json").run()
+        at.button(key="analyze_1").click().run()
+        at.radio(key="navigation").set_value("Artists & tracks").run()
+        self.assertFalse(at.exception, str(at.exception))
+        body = self.ranking_html(at, "Top tracks")
+        self.assertIn(escape(artist), body)
+        self.assertNotIn(artist, body)
+        self.assertIn(escape(title) + " [1]", body)
+        self.assertIn(escape(title) + " [2]", body)
+        self.assertNotIn(title, body)
+        self.assertEqual({m.label: m.value for m in at.metric}["Unique tracks"], "2")
+
     def test_empty_filtered_import_and_recovery(self):
         at = self.start()
         at.button(key="welcome_import").click().run()
