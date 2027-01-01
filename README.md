@@ -6,6 +6,10 @@ An independent, privacy-aware music-history explorer. Built for a data science p
 
 > Demo data, artist names and track names are fictional. This is not an official Spotify product. Actual export compatibility still needs confirmation against a real user export.
 
+## Overview design
+
+The Overview has four primary metrics, a Daily/Monthly listening chart, grouped insights, artist and track rankings, and period comparisons. A clearly labeled fictional demo is available without an account, and the responsive sidebar uses the existing keyboard-accessible Streamlit radio navigation with Material icons.
+
 ## What questions does it answer?
 
 | View | Features |
