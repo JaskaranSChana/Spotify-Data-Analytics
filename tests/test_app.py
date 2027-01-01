@@ -201,8 +201,9 @@ class AppTests(unittest.TestCase):
         seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Example Artist", "US group")
         other = rec.Artist("00000000-0000-4000-8000-000000000002", "Example Artist", "UK singer")
         suggestion = rec.Artist("00000000-0000-4000-8000-000000000003", "<b>Related & artist</b>")
+        song = rec.Track("00000000-0000-4000-8000-000000000004", "<b>Song & title</b>", "<i>Artist</i>")
         with patch.object(rec, "search_artists", return_value=[seed, other]) as lookup, \
-             patch.object(rec, "similar_artists", return_value=[suggestion]) as recommend:
+             patch.object(rec, "discover", return_value=rec.DiscoveryResult([suggestion], [song])) as recommend:
             at = self.start()
             at.radio(key="navigation").set_value("Discover").run()
             self.assertFalse(at.exception, str(at.exception))
@@ -231,17 +232,24 @@ class AppTests(unittest.TestCase):
             self.assertIn("&lt;b&gt;Related &amp; artist&lt;/b&gt;", html)
             self.assertNotIn("<b>Related & artist</b>", html)
             self.assertIn(suggestion.url, html)
+            self.assertIn(suggestion.spotify_url, html)
+            tracks = self.ranking_html(at, "Recommended tracks")
+            self.assertIn("&lt;b&gt;Song &amp; title&lt;/b&gt;", tracks)
+            self.assertIn("&lt;i&gt;Artist&lt;/i&gt;", tracks)
+            self.assertNotIn("<b>Song & title</b>", tracks)
+            self.assertIn(song.spotify_url, tracks)
+            self.assertIn(song.url, tracks)
 
             at.get("button_group")[0].set_value("Explore").run()
             self.assertFalse(at.exception, str(at.exception))
-            self.assertFalse(any("Recommended artists" in e.proto.body for e in at.get("html")))
+            self.assertFalse(any("Recommended artists" in e.proto.body or "Recommended tracks" in e.proto.body for e in at.get("html")))
             self.assertEqual(recommend.call_count, 1)
             at.button(key="rec_find").click().run()
             self.assertFalse(at.exception, str(at.exception))
             recommend.assert_called_with(other.mbid, "Explore")
             at.selectbox(key="rec_seed").set_value(seed.mbid).run()
             self.assertFalse(at.exception, str(at.exception))
-            self.assertFalse(any("Recommended artists" in e.proto.body for e in at.get("html")))
+            self.assertFalse(any("Recommended artists" in e.proto.body or "Recommended tracks" in e.proto.body for e in at.get("html")))
             at.text_input(key="rec_query").set_value("Another artist").run()
             self.assertFalse(at.exception, str(at.exception))
             self.assertFalse(any(b.key == "rec_find" for b in at.button))
@@ -251,8 +259,10 @@ class AppTests(unittest.TestCase):
         seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Example Artist")
         with patch.object(rec, "search_artists", side_effect=[
             rec.RecommendationError("MusicBrainz is busy."), [], [seed],
-        ]), patch.object(rec, "similar_artists", side_effect=[
-            rec.RecommendationError("Could not reach ListenBrainz."), [],
+        ]), patch.object(rec, "discover", side_effect=[
+            rec.RecommendationError("Could not reach ListenBrainz."), rec.DiscoveryResult([], []),
+            rec.DiscoveryResult([rec.Artist("00000000-0000-4000-8000-000000000002", "Related")], [],
+                                "Song details are temporarily unavailable."),
         ]) as recommend:
             at = self.start()
             at.radio(key="navigation").set_value("Discover").run()
@@ -270,6 +280,11 @@ class AppTests(unittest.TestCase):
             self.assertTrue(any("No related artists" in e.value for e in at.info))
             self.assertFalse(at.error)
             self.assertEqual(recommend.call_count, 2)
+            at.button(key="rec_find").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("Related", self.ranking_html(at, "Recommended artists"))
+            self.assertTrue(any("Song details are temporarily unavailable" in e.value for e in at.info))
+            self.assertEqual(recommend.call_count, 3)
 
     def test_discover_demo_uses_real_metrics_and_history_suggestions(self):
         at = self.start()

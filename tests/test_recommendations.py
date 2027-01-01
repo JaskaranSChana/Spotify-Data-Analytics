@@ -4,18 +4,26 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import recommendations as rec
 
 SEED = "00000000-0000-4000-8000-000000000001"
 OTHER = "00000000-0000-4000-8000-000000000002"
 THIRD = "00000000-0000-4000-8000-000000000003"
+TRACK_A = "00000000-0000-4000-8000-000000000004"
+TRACK_B = "00000000-0000-4000-8000-000000000005"
+TRACK_SEED = "00000000-0000-4000-8000-000000000006"
+TRACK_UNRELATED = "00000000-0000-4000-8000-000000000007"
 
 
-def artist_row(mbid, name):
+def artist_row(mbid, name, recording="ignored"):
     return {"similar_artist_mbid": mbid, "similar_artist_name": name,
-            "recording_mbid": "ignored", "total_listen_count": 300}
+            "recording_mbid": recording, "total_listen_count": 300}
+
+
+def recording_row(mbid, title, name):
+    return {"id": mbid, "title": title, "artist-credit": [{"name": name, "joinphrase": "", "artist": {"name": name}}]}
 
 
 class RecommendationTests(unittest.TestCase):
@@ -65,6 +73,84 @@ class RecommendationTests(unittest.TestCase):
                 self.assertEqual(parse_qs(parts.query), {"mode": [api_mode], "max_similar_artists": ["9"],
                                  "max_recordings_per_artist": ["1"], "pop_begin": ["0"], "pop_end": ["100"]})
                 self.assertEqual(results[0].url, f"https://musicbrainz.org/artist/{THIRD}")
+
+    def test_discover_batches_exact_recording_ids_and_preserves_artist_credits(self):
+        radio = {
+            SEED: [artist_row(SEED, "Seed", TRACK_SEED)],
+            OTHER: [artist_row(OTHER, "Zulu", TRACK_A), artist_row(OTHER, "Zulu", TRACK_A)],
+            THIRD: [artist_row(THIRD, "Alpha", TRACK_B)],
+        }
+        record_a = recording_row(TRACK_A, "Song / title & more", "Zulu")
+        record_a["artist-credit"][0]["joinphrase"] = " feat. "
+        record_a["artist-credit"].append({"artist": {"name": "Guest"}, "joinphrase": ""})
+        details = {"recordings": [
+            recording_row(TRACK_UNRELATED, "Never requested", "Unrelated"),
+            record_a, recording_row(TRACK_B, "Another song", "Alpha"),
+            recording_row(TRACK_SEED, "Seed song", "Seed"),
+            record_a,
+        ]}
+        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response(details)]) as fetch:
+            result = rec.discover(SEED, "Explore")
+        self.assertEqual([a.name for a in result.artists], ["Alpha", "Zulu"])
+        self.assertEqual([(t.title, t.artist_credit) for t in result.tracks],
+                         [("Another song", "Alpha"), ("Song / title & more", "Zulu feat. Guest")])
+        self.assertEqual(result.track_notice, "")
+        self.assertEqual(fetch.call_count, 2)
+        parts = urlsplit(fetch.call_args_list[1].args[0].full_url)
+        self.assertEqual((parts.scheme, parts.netloc, parts.path), ("https", "musicbrainz.org", "/ws/2/recording/"))
+        self.assertEqual(parse_qs(parts.query), {"query": [f'rid:"{TRACK_B}" OR rid:"{TRACK_A}"'], "fmt": ["json"], "limit": ["2"]})
+        self.assertEqual(result.tracks[1].url, f"https://musicbrainz.org/recording/{TRACK_A}")
+        spotify = urlsplit(result.tracks[1].spotify_url)
+        self.assertEqual(spotify.netloc, "open.spotify.com")
+        self.assertEqual(unquote(spotify.path), "/search/Song / title & more Zulu feat. Guest")
+        self.assertEqual(result.artists[0].spotify_url, "https://open.spotify.com/search/Alpha")
+
+    def test_recording_details_deduplicate_display_names_and_skip_invalid_or_unrequested(self):
+        radio = {OTHER: [artist_row(OTHER, "Zulu", TRACK_A)],
+                 THIRD: [artist_row(THIRD, "Alpha", TRACK_B)]}
+        details = {"recordings": [
+            recording_row(TRACK_A, "SAME", "Credit"),
+            {"id": TRACK_A, "title": "Ignored duplicate", "artist-credit": []},
+            recording_row(TRACK_B, "same", "credit"),
+            recording_row(TRACK_UNRELATED, "Unrequested", "Unrequested"),
+        ]}
+        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response(details)]):
+            result = rec.discover(SEED, "Similar")
+        self.assertEqual(len(result.artists), 2)
+        self.assertEqual(len(result.tracks), 1)
+        self.assertEqual(result.tracks[0].mbid, TRACK_B)
+
+    def test_missing_or_seed_recordings_never_query_musicbrainz(self):
+        radio = {SEED: [artist_row(SEED, "Seed", TRACK_SEED)],
+                 OTHER: [artist_row(OTHER, "Zulu", TRACK_SEED)],
+                 THIRD: [artist_row(THIRD, "Alpha", "../invalid")]}
+        with patch.object(rec, "urlopen", return_value=self.response(radio)) as fetch:
+            result = rec.discover(SEED, "Similar")
+        self.assertEqual(len(result.artists), 2)
+        self.assertEqual(result.tracks, [])
+        self.assertIn("No song details", result.track_notice)
+        fetch.assert_called_once()
+
+    def test_recording_error_keeps_artist_suggestions(self):
+        radio = {OTHER: [artist_row(OTHER, "Zulu", TRACK_A)]}
+        for error_response in (URLError("private info"), self.response({"unexpected": []}),
+                               self.response({"recordings": [{"id": TRACK_A, "title": "Missing credits"}]})):
+            with self.subTest(error_response=error_response), patch.object(
+                rec, "urlopen", side_effect=[self.response(radio), error_response]
+            ):
+                result = rec.discover(SEED, "Balanced")
+                self.assertEqual([a.name for a in result.artists], ["Zulu"])
+                self.assertEqual(result.tracks, [])
+                self.assertTrue(result.track_notice)
+                self.assertNotIn("private info", result.track_notice)
+
+    def test_spotify_search_url_escapes_unicode_and_query_characters(self):
+        artist = rec.Artist(OTHER, "ਦਿਲਜੀਤ / &?#")
+        spotify = urlsplit(artist.spotify_url)
+        self.assertEqual((spotify.scheme, spotify.netloc, spotify.query, spotify.fragment),
+                         ("https", "open.spotify.com", "", ""))
+        self.assertEqual(unquote(spotify.path), "/search/ਦਿਲਜੀਤ / &?#")
+        self.assertIn("%2F", spotify.path)
 
     def test_empty_responses_and_seed_only(self):
         with patch.object(rec, "urlopen", return_value=self.response({"artists": []})):
