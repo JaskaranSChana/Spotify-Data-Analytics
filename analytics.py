@@ -1,12 +1,19 @@
 """Pure, testable music-listening analytics. No network calls or file writes."""
 from dataclasses import dataclass, field
 import json
+import io
+import re
+import zipfile
+import zlib
 import numpy as np
 import pandas as pd
 
 
 @dataclass
 class ImportReport:
+    uploads: int = 0
+    archives: int = 0
+    ignored_members: int = 0
     files: int = 0
     supported_files: int = 0
     input_rows: int = 0
@@ -14,6 +21,7 @@ class ImportReport:
     duplicates: int = 0
     accepted_rows: int = 0
     warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 COLUMNS = ["timestamp", "artist", "track", "track_key", "album", "minutes",
@@ -75,33 +83,131 @@ def normalize_frame(raw):
     return out.loc[valid, COLUMNS].copy(), int((~valid).sum())
 
 
+# Limits apply to an entire import, including expanded ZIP history members.
+MAX_UPLOADS = 20
+MAX_UPLOAD_BYTES = 80 * 1024 * 1024
+MAX_HISTORY_BYTES = 80 * 1024 * 1024
+MAX_HISTORY_FILES = 100
+MAX_ARCHIVE_MEMBERS = 2000
+MAX_HISTORY_ROWS = 300_000
+
+
+class ImportLimitError(ValueError):
+    """Stop the entire batch if a resource limit is exceeded."""
+
+
+def is_history_member(name):
+    """Recognize common Spotify JSON history names, not other account files."""
+    filename = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if not filename.endswith(".json"):
+        return False
+    stem = filename[:-5]
+    return (bool(re.match(r"^streaming[_ -]?history(?:[0-9]|[_ .-]|$)", stem))
+            and not re.search(r"(?:^|[_ .-])(?:podcasts?|videos?)(?:[_ .-]|$)", stem))
+
+
 def import_history(files):
-    """Accept (filename, bytes) pairs; return normalized records and an audit."""
+    """Read standalone JSON or selected JSON members of ZIPs, in memory.
+
+    ZIPs are never extracted to disk. Other archive members (including profile
+    files) are ignored without opening them. Bad history files are reported;
+    oversized batches fail entirely rather than silently importing a subset.
+    """
     report = ImportReport()
     frames = []
-    for i, (name, payload) in enumerate(files, 1):
+    expanded_bytes = 0
+    inspected_rows = 0
+
+    def reserve_history(size, count=1):
+        nonlocal expanded_bytes
+        if report.files + count > MAX_HISTORY_FILES:
+            raise ImportLimitError("Too many history JSON files (maximum 100 per import).")
+        if expanded_bytes + size > MAX_HISTORY_BYTES:
+            raise ImportLimitError("Expanded history exceeds the 80 MiB import limit. Select a smaller set of JSON files.")
+        expanded_bytes += size
+
+    def parse_json(payload, label):
+        nonlocal inspected_rows
         report.files += 1
         try:
             rows = json.loads(payload.decode("utf-8-sig"))
-            if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+            if not isinstance(rows, list):
                 raise ValueError("expected a JSON array of listening-event objects")
+            inspected_rows += len(rows)
+            if inspected_rows > MAX_HISTORY_ROWS:
+                raise ImportLimitError("Too many source rows (maximum 300,000 per import).")
+            if not all(isinstance(x, dict) for x in rows):
+                raise ValueError("expected listening-event objects")
             if not rows:
-                report.warnings.append(f"File {i}: empty history.")
-                continue
+                report.warnings.append(f"{label}: empty history.")
+                return
             raw = pd.DataFrame(rows)
             frame, excluded = normalize_frame(raw)
             report.supported_files += 1
             report.input_rows += len(raw)
             report.excluded_rows += excluded
             frames.append(frame)
-        except (ValueError, UnicodeError, TypeError, OverflowError):
-            report.warnings.append(f"File {i}: invalid JSON or unsupported streaming-history format.")
+        except ImportLimitError:
+            raise
+        except (ValueError, UnicodeError, TypeError, OverflowError, RecursionError):
+            report.warnings.append(f"{label}: invalid JSON or unsupported streaming-history format.")
+
+    try:
+        files = list(files)
+        report.uploads = len(files)
+        if report.uploads > MAX_UPLOADS or sum(len(payload) for _, payload in files) > MAX_UPLOAD_BYTES:
+            raise ImportLimitError("Choose 20 or fewer uploads with a combined size of at most 80 MiB.")
+        for i, (name, payload) in enumerate(files, 1):
+            label = f"Upload {i}"
+            if name.lower().endswith(".json"):
+                reserve_history(len(payload))
+                parse_json(payload, label)
+            elif name.lower().endswith(".zip"):
+                report.archives += 1
+                try:
+                    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                        members = archive.infolist()
+                        if len(members) > MAX_ARCHIVE_MEMBERS:
+                            raise ImportLimitError("ZIP contains too many entries (maximum 2,000 per archive).")
+                        candidates = [member for member in members
+                                      if not member.is_dir() and is_history_member(member.filename)]
+                        report.ignored_members += sum(not member.is_dir() for member in members) - len(candidates)
+                        if not candidates:
+                            report.warnings.append(f"{label}: no recognized music streaming-history JSON found in ZIP.")
+                            continue
+                        reserve_history(sum(member.file_size for member in candidates), len(candidates))
+                        for j, member in enumerate(candidates, 1):
+                            child = f"{label}, history file {j}"
+                            try:
+                                # Use only common stored/deflated ZIP entries, which
+                                # can be read with a bounded decompression buffer.
+                                if member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                                    raise NotImplementedError("unsupported compression")
+                                # Limit actual reads as well as declared uncompressed sizes.
+                                with archive.open(member) as entry:
+                                    data = entry.read(member.file_size + 1)
+                                if len(data) != member.file_size:
+                                    raise zipfile.BadZipFile("member size mismatch")
+                            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error, ValueError):
+                                report.files += 1
+                                report.warnings.append(f"{child}: unreadable, encrypted or damaged ZIP member.")
+                                continue
+                            parse_json(data, child)
+                except ImportLimitError:
+                    raise
+                except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error, ValueError):
+                    report.warnings.append(f"{label}: invalid or unreadable ZIP archive.")
+            else:
+                report.warnings.append(f"{label}: unsupported file type. Choose JSON or ZIP.")
+    except ImportLimitError as error:
+        report.errors.append(str(error))
+        return pd.DataFrame(columns=COLUMNS), report
+
     if not frames:
         return pd.DataFrame(columns=COLUMNS), report
     combined = pd.concat(frames, ignore_index=True)
     before = len(combined)
-    # Duplicate identity uses the normalized title/artist/time/duration, allowing
-    # repeated legitimate plays at different timestamps to remain.
+    # Same event identity as before, including across archived and loose files.
     combined = combined.drop_duplicates(subset=["timestamp", "artist", "track", "minutes"])
     report.duplicates = before - len(combined)
     report.accepted_rows = len(combined)
