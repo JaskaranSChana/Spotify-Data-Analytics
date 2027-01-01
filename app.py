@@ -16,11 +16,14 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 def chart(fig, key, height=345):
     """Consistent visual system for every analytic chart."""
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
-                      plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#F5F5F5", size=14),
+                      plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#F5F5F5", size=12),
                       margin=dict(l=12, r=14, t=16, b=32), height=height,
-                      legend=dict(orientation="h", y=1.10, x=0), hoverlabel=dict(bgcolor="#202020"))
-    fig.update_xaxes(gridcolor="#343434", zeroline=False, automargin=True)
-    fig.update_yaxes(gridcolor="#343434", zeroline=False, automargin=True)
+                      legend=dict(orientation="h", y=1.10, x=0, font=dict(size=12)),
+                      hoverlabel=dict(bgcolor="#202020", font=dict(size=13)))
+    fig.update_xaxes(gridcolor="#343434", zeroline=False, automargin=True,
+                     tickfont=dict(size=12), title_font=dict(size=13))
+    fig.update_yaxes(gridcolor="#343434", zeroline=False, automargin=True,
+                     tickfont=dict(size=12), title_font=dict(size=13))
     st.plotly_chart(fig, width="stretch", key=key, theme=None,
                     config={"displaylogo": False, "displayModeBar": False})
 
