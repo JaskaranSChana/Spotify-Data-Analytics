@@ -251,6 +251,26 @@ def hourly_heatmap(df):
             .reindex(index=range(7), columns=range(24), fill_value=0))
 
 
+def activity_patterns(heat):
+    """Find peak weekday and hour from the filtered 7-by-24 minute heatmap.
+
+    These are separate marginal totals, not the busiest combined weekday/hour
+    cell. All ties are returned in calendar/clock order. Empty or zero-minute
+    heatmaps have no peak. Use a small tolerance for floating-point minute sums.
+    """
+    def leaders(totals):
+        if totals.empty or totals.max() <= 0:
+            return [], 0.0
+        peak = float(totals.max())
+        matches = np.isclose(totals.to_numpy(dtype=float), peak, rtol=0, atol=1e-9)
+        return [int(i) for i in totals.index[matches]], peak
+
+    weekdays, weekday_minutes = leaders(heat.sum(axis=1))
+    hours, hour_minutes = leaders(heat.sum(axis=0))
+    return {"weekdays": weekdays, "weekday_minutes": weekday_minutes,
+            "hours": hours, "hour_minutes": hour_minutes}
+
+
 def discovery_series(full, filtered, start, end):
     """First-observed artist within imported eligible history, not first-ever."""
     first = full.groupby("artist").day.min()

@@ -4,13 +4,14 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from analytics import (artist_summary, compare_windows, daily_trend, discovery_series, enrich,
+from analytics import (activity_patterns, artist_summary, compare_windows, daily_trend, discovery_series, enrich,
                        filter_history, hourly_heatmap, import_history, make_demo,
                        metrics, track_summary)
 
 st.set_page_config(page_title="Soundprint | Music Analytics", layout="wide", initial_sidebar_state="auto")
 ACCENT, MUTED, LIGHT_GRAY = "#36C98F", "#A3A3A3", "#D6D6D6"
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def chart(fig, key, height=345):
@@ -74,7 +75,8 @@ st.markdown("""
 <style>
 [data-testid="stMainBlockContainer"] {
     max-width: 1280px;
-    padding-top: 32px;
+    /* Leave space below Streamlit's fixed toolbar, including the flex header. */
+    padding-top: 72px;
     padding-bottom: 48px;
     padding-inline: 32px;
 }
@@ -153,39 +155,55 @@ st.markdown("""
     outline: 2px solid #F5F5F5;
     outline-offset: 2px;
 }
-.st-key-overview_header h1 {
+.st-key-page_header h1 {
     font-size: 36px;
     line-height: 1.15;
     padding: 0;
 }
-.st-key-overview_header [data-testid="stButton"] { max-width: 100%; }
-.st-key-overview_stats { container-type: inline-size; }
-.st-key-overview_stats [data-testid="stHorizontalBlock"] {
+.st-key-page_header [data-testid="stButton"] { max-width: 100%; }
+:is(.st-key-overview_stats, .st-key-activity_stats) { container-type: inline-size; }
+:is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stHorizontalBlock"] {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 16px;
 }
-.st-key-overview_stats [data-testid="stColumn"] {
+.st-key-overview_stats [data-testid="stHorizontalBlock"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.st-key-activity_stats [data-testid="stHorizontalBlock"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+:is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stColumn"] {
     width: 100% !important;
     min-width: 0 !important;
     max-width: none !important;
 }
-.st-key-overview_stats [data-testid="stMetric"] {
+:is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stMetric"] {
     min-width: 0;
     padding: 16px;
     background: #202020;
     border-radius: 8px;
 }
-.st-key-overview_stats [data-testid="stMetricLabel"] p,
-.st-key-overview_insights [data-testid="stMetricLabel"] p {
+:is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stMetricLabel"] p,
+.st-key-overview_insights [data-testid="stMetricLabel"] p,
+.st-key-activity_patterns [data-testid="stMetricLabel"] p {
     white-space: normal;
     overflow-wrap: anywhere;
     font-size: 16px;
 }
-.st-key-overview_stats [data-testid="stMetricValue"],
-.st-key-overview_insights [data-testid="stMetricValue"] {
+:is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stMetricValue"],
+.st-key-overview_insights [data-testid="stMetricValue"],
+.st-key-activity_patterns [data-testid="stMetricValue"] {
     font-size: 32px;
     white-space: normal;
+    overflow-wrap: anywhere;
+}
+/* Keep long activity values and labels legible rather than clipped inside
+   Streamlit's default truncating metric markdown. */
+.st-key-activity_stats :is([data-testid="stMetricLabel"], [data-testid="stMetricValue"]) :is([data-testid="stMarkdownContainer"], p),
+.st-key-activity_patterns :is([data-testid="stMetricLabel"], [data-testid="stMetricValue"]) :is([data-testid="stMarkdownContainer"], p) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
     overflow-wrap: anywhere;
 }
 .st-key-overview_trend,
@@ -193,6 +211,10 @@ st.markdown("""
 .st-key-overview_artists_panel,
 .st-key-overview_tracks_panel,
 .st-key-overview_comparison,
+.st-key-activity_heatmap,
+.st-key-activity_patterns,
+.st-key-activity_weekday,
+.st-key-activity_sessions,
 .st-key-welcome_panel {
     background: #202020;
     border-radius: 8px;
@@ -205,6 +227,10 @@ st.markdown("""
 .st-key-overview_artists_panel h3,
 .st-key-overview_tracks_panel h3,
 .st-key-overview_comparison h3,
+.st-key-activity_heatmap h3,
+.st-key-activity_patterns h3,
+.st-key-activity_weekday h3,
+.st-key-activity_sessions h3,
 .st-key-welcome_panel h3 {
     padding-block: 0 8px;
     font-size: 24px;
@@ -217,6 +243,11 @@ st.markdown("""
 @container (max-width: 720px) {
     .st-key-overview_stats [data-testid="stHorizontalBlock"] {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@container (max-width: 560px) {
+    .st-key-activity_stats [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 @container (max-width: 320px) {
@@ -233,13 +264,16 @@ st.markdown("""
     [data-testid="stSidebarResizeHandle"] { display: none; }
 }
 @media (max-width: 640px) {
-    [data-testid="stMainBlockContainer"] { padding: 24px 16px 32px; }
-    .st-key-overview_header h1 { font-size: 32px; }
-    .st-key-overview_stats [data-testid="stMetric"] { padding: 8px; }
-    .st-key-overview_stats [data-testid="stMetricValue"] { font-size: 24px; }
+    [data-testid="stMainBlockContainer"] { padding: 64px 16px 32px; }
+    .st-key-page_header h1 { font-size: 32px; }
+    :is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stMetric"] { padding: 8px; }
+    :is(.st-key-overview_stats, .st-key-activity_stats) [data-testid="stMetricValue"] { font-size: 24px; }
     .st-key-overview_trend, .st-key-overview_insights,
     .st-key-overview_artists_panel, .st-key-overview_tracks_panel,
-    .st-key-overview_comparison, .st-key-welcome_panel { padding: 16px; }
+    .st-key-overview_comparison, .st-key-welcome_panel,
+    .st-key-activity_heatmap, .st-key-activity_patterns,
+    .st-key-activity_weekday, .st-key-activity_sessions { padding: 16px; }
+    .st-key-activity_patterns [data-testid="stMetricValue"] { font-size: 24px; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -325,15 +359,13 @@ def render_import():
         st.rerun()
 
 
-if loaded and section == "Overview":
-    with st.container(horizontal=True, horizontal_alignment="distribute",
-                      vertical_alignment="center", gap="small", key="overview_header"):
-        st.title("Overview", width="content")
-        if source == "demo":
-            st.button("Import listening history", type="primary", icon=":material/upload:",
-                      on_click=choose_source, args=("import",), key="overview_import", wrap=True)
-else:
-    st.title(section)
+# Use the same title sizing and toolbar clearance on every view.
+with st.container(horizontal=True, horizontal_alignment="distribute",
+                  vertical_alignment="center", gap="small", key="page_header"):
+    st.title(section, width="content")
+    if loaded and section == "Overview" and source == "demo":
+        st.button("Import listening history", type="primary", icon=":material/upload:",
+                  on_click=choose_source, args=("import",), key="overview_import", wrap=True)
 
 if not loaded:
     if section == "Overview" and source == "welcome":
@@ -496,33 +528,79 @@ if section == "Overview":
         st.dataframe(records, hide_index=True, width="stretch")
 
 elif section == "Listening activity":
-    kpis([("Sessions represented", f"{summary['sessions']:,}"), ("Median selected minutes / session", f"{summary['median_session_minutes']:.1f}"),
-          ("Active days", f"{summary['active_days']:,}")])
-    with st.container(border=True):
+    # Match Overview's primary metric strip, using the same existing session
+    # definitions and filters. The estimates are explained below the values.
+    with st.container(key="activity_stats"):
+        items = [
+            ("Estimated sessions", f"{summary['sessions']:,}"),
+            ("Median minutes / session", f"{summary['median_session_minutes']:.1f}"),
+            ("Active days", f"{summary['active_days']:,}"),
+        ]
+        for col, (label, value) in zip(st.columns(3), items):
+            col.metric(label, value)
+        st.caption("Sessions and their listening minutes are estimates based on the selected events.")
+
+    heat = hourly_heatmap(df)
+    patterns = activity_patterns(heat)
+
+    with st.container(key="activity_heatmap"):
         st.subheader("When you listen")
-        heat = hourly_heatmap(df)
-        fig = go.Figure(go.Heatmap(z=heat.to_numpy(), x=[f"{i:02d}:00" for i in range(24)], y=DAYS,
-                                  colorscale=[[0,"#202020"],[.30,"#174333"],[.65,"#247B5A"],[1,"#36C98F"]],
-                                  colorbar=dict(title="Minutes"), hovertemplate="%{y}, %{x}<br>%{z:.1f} min<extra></extra>"))
-        fig.update_yaxes(autorange="reversed")
-        fig.update_xaxes(nticks=12, title="Local event-end hour")
-        chart(fig, "heatmap", height=325)
+        hours = [f"{i:02d}:00" for i in range(24)]
+        fig = go.Figure(go.Heatmap(
+            z=heat.to_numpy(), x=hours, y=DAYS, zmin=0,
+            xgap=2, ygap=2,
+            colorscale=[[0, "#292929"], [.30, "#174333"], [.65, "#247B5A"], [1, ACCENT]],
+            colorbar=dict(title=dict(text="Minutes", font=dict(size=13)),
+                          tickfont=dict(size=12), thickness=12, len=.92),
+            hovertemplate="%{y} · %{x}<br>%{z:,.1f} minutes<extra></extra>",
+        ))
+        fig.update_yaxes(autorange="reversed", showgrid=False)
+        fig.update_xaxes(showgrid=False, tickmode="array",
+                         tickvals=["00:00", "06:00", "12:00", "18:00"],
+                         ticktext=["12 AM", "6 AM", "12 PM", "6 PM"],
+                         title="Local event-end hour")
+        chart(fig, "heatmap", height=275)
         st.caption("Minutes are attributed to the local hour when each event ends. Longer events may span multiple hours.")
-    a, b = st.columns(2)
+
+    # Both peaks are calculated by summing the same heatmap cells along a
+    # single dimension, so they agree with the current filtered chart.
+    with st.container(key="activity_patterns"):
+        st.subheader("Listening patterns")
+        day_col, hour_col = st.columns(2)
+        days = [WEEKDAYS[i] for i in patterns["weekdays"]]
+        peak_hours = [f"{hour:02d}:00–{hour:02d}:59" for hour in patterns["hours"]]
+        day_value = days[0] if len(days) == 1 else f"Tie · {len(days)} days" if days else "N/A"
+        hour_value = f"{patterns['hours'][0]:02d}:00" if len(peak_hours) == 1 else f"Tie · {len(peak_hours)} hours" if peak_hours else "N/A"
+        day_col.metric("Busiest weekday", day_value)
+        if days:
+            day_col.caption(f"{patterns['weekday_minutes']:,.1f} minutes" + (" each · " + ", ".join(days) if len(days) > 1 else ""))
+        hour_col.metric("Peak listening hour", hour_value)
+        if peak_hours:
+            hour_col.caption(f"{patterns['hour_minutes']:,.1f} minutes" + (" each · " if len(peak_hours) > 1 else " · ") + ", ".join(peak_hours))
+        st.caption("Peaks use total listening minutes in the selected history, not an average per calendar day.")
+
+    a, b = st.columns(2, gap="medium")
     with a:
-        with st.container(border=True):
+        with st.container(key="activity_weekday"):
             st.subheader("Listening by weekday")
-            week = df.groupby("weekday").minutes.sum().reindex(range(7), fill_value=0).reset_index()
-            week["day"] = DAYS
-            chart(px.bar(week, x="day", y="minutes", labels={"day":"", "minutes":"Total minutes"},
-                         color_discrete_sequence=[MUTED]), "weekday")
+            week = df.groupby("weekday").minutes.sum().reindex(range(7), fill_value=0)
+            bar_colors = [ACCENT if i in patterns["weekdays"] else MUTED for i in range(7)]
+            fig = go.Figure(go.Bar(x=DAYS, y=week.to_numpy(), marker_color=bar_colors,
+                                   hovertemplate="%{x}<br>%{y:,.1f} minutes<extra></extra>"))
+            fig.update_xaxes(showgrid=False)
+            fig.update_yaxes(title="Minutes", rangemode="tozero")
+            chart(fig, "weekday", height=245)
     with b:
-        with st.container(border=True):
-            st.subheader("Session duration distribution")
+        with st.container(key="activity_sessions"):
+            st.subheader("Session durations")
             sessions = df.groupby("session").minutes.sum().rename("minutes").reset_index()
-            chart(px.histogram(sessions, x="minutes", nbins=25, labels={"minutes":"Selected minutes per session"},
-                               color_discrete_sequence=[ACCENT]), "sessions")
-    st.caption(f"Sessions are estimates from the full eligible history using a {gap}-minute idle-gap rule. Date, artist, and duration filters can show only part of a session; no exact session start is claimed.")
+            fig = px.histogram(sessions, x="minutes", nbins=25,
+                               labels={"minutes": "Listening minutes / session"},
+                               color_discrete_sequence=[ACCENT])
+            fig.update_yaxes(title="Sessions", rangemode="tozero")
+            chart(fig, "sessions", height=245)
+            st.caption(f"Sessions are estimates from the full eligible history using a {gap}-minute idle-gap rule. Date, artist, and duration filters can show only part of a session; no exact session start is claimed.")
+
 
 elif section == "Artists & tracks":
     rank = st.radio("Rank by", ["Listening minutes", "Listening events"], horizontal=True)

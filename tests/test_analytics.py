@@ -1,7 +1,7 @@
 import json
 import unittest
 import pandas as pd
-from analytics import (import_history, make_demo, enrich, filter_history, metrics,
+from analytics import (activity_patterns, import_history, make_demo, enrich, filter_history, metrics,
                        daily_trend, hourly_heatmap, discovery_series, longest_streak,
                        artist_summary, track_summary, known_rate, compare_windows)
 
@@ -76,6 +76,32 @@ class AnalyticsTests(unittest.TestCase):
         heat = hourly_heatmap(full)
         self.assertEqual(heat.shape, (7,24))
         self.assertAlmostEqual(heat.to_numpy().sum(), full.minutes.sum())
+
+    def test_activity_peaks_are_independent_filtered_totals(self):
+        rows = [basic("2026-01-01 10:00", ms=120000),
+                basic("2026-01-02 10:00", ms=120000),
+                basic("2026-01-02 11:00", ms=120000)]
+        frame, _ = import_history([("test.json", payload(rows))])
+        full = enrich(frame, "UTC")
+        result = activity_patterns(hourly_heatmap(full))
+        self.assertEqual(result, {"weekdays": [4], "weekday_minutes": 4.0,
+                                  "hours": [10], "hour_minutes": 4.0})
+        filtered = filter_history(full, "2026-01-01", "2026-01-01")
+        self.assertEqual(activity_patterns(hourly_heatmap(filtered)),
+                         {"weekdays": [3], "weekday_minutes": 2.0,
+                          "hours": [10], "hour_minutes": 2.0})
+
+    def test_activity_peak_ties_and_no_listening(self):
+        rows = [basic("2026-01-01 10:00", ms=120000),
+                basic("2026-01-02 11:00", ms=120000)]
+        frame, _ = import_history([("test.json", payload(rows))])
+        heat = hourly_heatmap(enrich(frame, "UTC"))
+        self.assertEqual(activity_patterns(heat),
+                         {"weekdays": [3, 4], "weekday_minutes": 2.0,
+                          "hours": [10, 11], "hour_minutes": 2.0})
+        self.assertEqual(activity_patterns(heat * 0),
+                         {"weekdays": [], "weekday_minutes": 0.0,
+                          "hours": [], "hour_minutes": 0.0})
 
     def test_known_flags(self):
         self.assertAlmostEqual(known_rate(pd.Series([True, False, None], dtype="boolean")), 50)
