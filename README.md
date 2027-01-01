@@ -22,7 +22,7 @@ The activity page shares Overview's metric cards, charcoal panels, compact chart
 | Listening activity | Weekday and local-hour heatmap, busiest weekday and peak listening hour by total minutes, estimated listening sessions, weekday totals, session duration distribution |
 | Artists & tracks | Ranked lists with proportional bars, Minutes/Events switch, top 5–25 selector, individual artist metrics and monthly history, favorite tracks, aggregate CSV export |
 | Discover | Rule-based listening style, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
-| Data & account | Multi-file import audit, field coverage, duplicate handling, privacy and metric definitions, aggregate exports |
+| Data & account | Listening-history source, optional-field coverage counts and bars, multi-file import audit, privacy and metric definitions, aggregate CSV exports, confirmed clear or replacement of imported history |
 
 ## Technology and architecture
 
@@ -48,7 +48,7 @@ The project also works in a compatible Python environment on Linux or Windows (v
 
 ## Try the importer
 
-Open **Overview** and choose **Explore demo** to try the complete dashboard using fictional data. To try the importer instead, choose **Import listening history**, acknowledge the upload notice, select `examples/demo_history.json`, and click **Analyze history**. The fixture has five music events including one private-session event. By default, four events, three artists, three distinct tracks, and about 9.2 listening minutes (displayed as 0.2 hours) should remain. Turning on private-session events reveals all five records, four tracks, and about 12.2 minutes. Turn private-session events off again. In **Artists & tracks**, switch between Minutes and Events and select Harbor Theory to verify its one listening event and one unique track. Rankings use the same filters, with bars scaled to the largest value in each list. Try the 30-second filter to remove the 10-second event. In **Data & account**, check the known flag coverage and use **Clear data and return to overview** when done.
+Open **Overview** and choose **Explore demo** to try the complete dashboard using fictional data. To try the importer instead, choose **Import listening history**, acknowledge the upload notice, select `examples/demo_history.json`, and click **Analyze history**. The fixture has five music events including one private-session event. By default, four events, three artists, three distinct tracks, and about 9.2 listening minutes (displayed as 0.2 hours) should remain. Turning on private-session events reveals all five records, four tracks, and about 12.2 minutes. Turn private-session events off again. In **Artists & tracks**, switch between Minutes and Events and select Harbor Theory to verify its one listening event and one unique track. Rankings use the same filters, with bars scaled to the largest value in each list. Try the 30-second filter to remove the 10-second event. In **Data & account**, check the optional-field coverage and import audit, download filtered CSV aggregates, and choose **Clear listening history**, then **Confirm clear history**, when done. Source management and audit remain available even when no events match the filters. Starting a replacement import for an imported history requires confirmation.
 
 ## Metric definitions and methodological limitations
 
