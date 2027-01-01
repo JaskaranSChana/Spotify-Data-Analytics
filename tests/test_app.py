@@ -433,6 +433,30 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("imported_history", at.session_state)
         self.assertTrue(at.get("file_uploader"))
 
+    def test_fictional_sample_download_and_import_controls(self):
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        self.assertFalse(at.exception, str(at.exception))
+        downloads = at.get("download_button")
+        self.assertEqual(len(downloads), 1)
+        self.assertEqual(downloads[0].proto.label, "Download sample JSON")
+        self.assertFalse(downloads[0].proto.disabled)
+        self.assertTrue(any(e.label == "File requirements and limits" for e in at.expander))
+        self.assertTrue(any("80 MiB" in m.value and "300,000" in m.value for m in at.markdown))
+        self.assertTrue(any("all ZIP contents" in w.value and "locally" in w.value for w in at.warning))
+        self.assertTrue(at.get("file_uploader")[0].disabled)
+        self.assertTrue(at.button(key="analyze_1").disabled)
+        at.checkbox(key="consent_1").check().run()
+        fixture = (ROOT / "examples" / "demo_history.json").read_bytes()
+        at.get("file_uploader")[0].upload("soundprint_sample_history.json", fixture, "application/json").run()
+        at.button(key="analyze_1").click().run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual({m.label: m.value for m in at.metric}["Accepted events"], "5")
+        self.assertNotIn("imported_history", at.session_state)
+        at.button(key="confirm_import_1").click().run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "4")
+
     def test_zip_review_and_explicit_activation(self):
         from io import BytesIO
         from zipfile import ZipFile, ZIP_DEFLATED

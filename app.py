@@ -1,12 +1,14 @@
 """Soundprint: an independent, interactive Spotify-history explorer."""
 from html import escape
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from analytics import (MAX_UPLOADS, MAX_UPLOAD_BYTES, activity_patterns, artist_summary,
+from analytics import (MAX_ARCHIVE_MEMBERS, MAX_HISTORY_BYTES, MAX_HISTORY_FILES, MAX_HISTORY_ROWS,
+                       MAX_UPLOADS, MAX_UPLOAD_BYTES, activity_patterns, artist_summary,
                        compare_windows, daily_trend, discovery_series, enrich,
                        end_reason_label, filter_history, first_observed_artists, hourly_heatmap,
                        import_history, listening_profile, make_demo, metrics, rediscover_artists, track_summary)
@@ -771,9 +773,9 @@ def clear_import_preview():
 
 def render_import():
     """Preview normalized data before explicitly activating a listening history."""
-    with st.container(key="import_upload"):
+    with st.container(key="import_upload", width=900):
         st.subheader("Import listening history")
-        st.write("Choose a Spotify listening-history ZIP or the individual streaming-history JSON files.")
+        st.write("Upload a listening history ZIP or JSON files.")
         with st.expander("How do I get my listening history?"):
             st.markdown(
                 "1. Open your Spotify [account privacy page](https://www.spotify.com/account/privacy/).\n"
@@ -781,9 +783,14 @@ def render_import():
                 "3. For private data, run Soundprint locally and select the downloaded ZIP "
                 "or the individual music history JSON files inside it."
             )
-        st.warning("On the hosted app, use anonymized or fictional files only. "
-                   "Uploaded files reach the running server, including unrelated data inside ZIPs. "
-                   "Run Soundprint locally for private history.")
+        st.caption("No history file? Try the importer with a fictional sample.")
+        st.download_button("Download sample JSON",
+                           data=(Path(__file__).resolve().parent / "examples" / "demo_history.json").read_bytes(),
+                           file_name="soundprint_sample_history.json", mime="application/json",
+                           type="secondary", icon=":material/download:", on_click="ignore",
+                           key=f"sample_history_{revision}")
+        st.warning("Hosted app: use fictional or anonymized files only. Uploads send the full file "
+                   "(including all ZIP contents) to the server. Run Soundprint locally for private history.")
         consent = st.checkbox("I understand that files are processed by the running app",
                               key=f"consent_{revision}", on_change=clear_import_preview)
         uploads = st.file_uploader("Listening history (ZIP or JSON)", type=["zip", "json"],
@@ -793,8 +800,14 @@ def render_import():
             clear_import_preview()
         pending = st.session_state.get("import_preview")
         valid_preview = pending is not None and not pending[0].empty and not pending[1].errors
-        st.caption("Up to 20 uploads, 80 MiB total and 80 MiB of expanded history; "
-                   "100 history JSON files and 300,000 source rows per import.")
+        with st.expander("File requirements and limits"):
+            st.markdown(
+                f"- Up to {MAX_UPLOADS} files per import; {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB combined upload size.\n"
+                f"- ZIP or JSON, with at most {MAX_HISTORY_BYTES // (1024 * 1024)} MiB of expanded history.\n"
+                f"- Up to {MAX_HISTORY_FILES:,} history JSON files, {MAX_ARCHIVE_MEMBERS:,} entries per ZIP, "
+                f"and {MAX_HISTORY_ROWS:,} source rows.\n"
+                "- ZIP files must use stored or deflated compression for history entries."
+            )
         left, right = st.columns(2)
         analyze = left.button("Preview history", type="secondary" if valid_preview else "primary",
                               icon=":material/visibility:", width="stretch",
@@ -815,7 +828,7 @@ def render_import():
     if pending is None:
         return
     frame, audit = pending
-    with st.container(key="import_preview_panel"):
+    with st.container(key="import_preview_panel", width=900):
         st.subheader("Review your import")
         for error in audit.errors:
             st.error(error)
