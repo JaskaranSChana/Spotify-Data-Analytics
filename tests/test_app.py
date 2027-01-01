@@ -108,6 +108,11 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.ranking_html(at, "Top tracks").count('class="rank-row"'), 10)
         self.assertIn("1,718.8 min", self.ranking_html(at, "Top artists"))
         self.assertIn("width:100.0000%", self.ranking_html(at, "Top artists"))
+        self.assertIn('class="rank-artist"', self.ranking_html(at, "Top tracks"))
+        favorites = self.ranking_html(at, "Favorite tracks")
+        self.assertNotIn('class="rank-artist"', favorites)
+        self.assertEqual(favorites.count('class="rank-row"'), 7)
+        self.assertIn("Orbit Lines", favorites)
         self.assertEqual(at.selectbox(key="artist_explorer_choice").value, "Lunar Assembly")
         self.assertEqual({m.label: m.value for m in at.metric},
                          {"Listening hours": "28.6", "Listening events": "556", "Unique tracks": "47"})
@@ -179,6 +184,11 @@ class AppTests(unittest.TestCase):
         self.assertIn(escape(title) + " [1]", body)
         self.assertIn(escape(title) + " [2]", body)
         self.assertNotIn(title, body)
+        favorites = self.ranking_html(at, "Favorite tracks")
+        self.assertIn(escape(title) + " [1]", favorites)
+        self.assertIn(escape(title) + " [2]", favorites)
+        self.assertNotIn(escape(artist), favorites)
+        self.assertNotIn(title, favorites)
         self.assertEqual({m.label: m.value for m in at.metric}["Unique tracks"], "2")
 
     def test_empty_filtered_import_and_recovery(self):

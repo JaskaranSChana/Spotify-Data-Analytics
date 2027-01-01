@@ -57,7 +57,7 @@ def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_
     chart(fig, key, height=max(290, 38 * len(top) + 84))
 
 
-def ranking_list(table, metric, n, *, tracks=False, label):
+def ranking_list(table, metric, n, *, tracks=False, label, show_artist=True):
     """Accessible ranked rows with full names and a bar relative to the leader."""
     top = table.nlargest(n, metric).copy()
     if top.empty:
@@ -82,7 +82,7 @@ def ranking_list(table, metric, n, *, tracks=False, label):
             quantity = f"{int(value):,} " + ("event" if value == 1 else "events")
         width = min(100.0, max(0.0, 100 * value / maximum)) if maximum > 0 else 0.0
         name = escape(str(row["display_name"]))
-        detail = f'<span class="rank-artist">{escape(str(row["artist"]))}</span>' if tracks else ""
+        detail = f'<span class="rank-artist">{escape(str(row["artist"]))}</span>' if tracks and show_artist else ""
         rows.append(
             '<li class="rank-row">'
             f'<span class="rank-number" aria-hidden="true">{rank}</span>'
@@ -294,24 +294,18 @@ st.markdown("""
 :is(.st-key-artist_rank_limit, .st-key-artist_explorer_choice) [data-baseweb="select"] > div {
     min-height: 44px;
 }
-.st-key-artist_rank_controls, .st-key-artist_rankings,
-.st-key-artist_detail_stats, .st-key-artist_detail_charts {
+.st-key-artist_rankings, .st-key-artist_detail_stats, .st-key-artist_detail_charts {
     container-type: inline-size;
 }
-:is(.st-key-artist_rank_controls, .st-key-artist_rankings,
-    .st-key-artist_detail_stats, .st-key-artist_detail_charts) [data-testid="stHorizontalBlock"] {
+:is(.st-key-artist_rankings, .st-key-artist_detail_stats, .st-key-artist_detail_charts) [data-testid="stHorizontalBlock"] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
 }
-.st-key-artist_rank_controls [data-testid="stHorizontalBlock"] {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-}
 .st-key-artist_detail_stats [data-testid="stHorizontalBlock"] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-:is(.st-key-artist_rank_controls, .st-key-artist_rankings,
-    .st-key-artist_detail_stats, .st-key-artist_detail_charts) [data-testid="stColumn"] {
+:is(.st-key-artist_rankings, .st-key-artist_detail_stats, .st-key-artist_detail_charts) [data-testid="stColumn"] {
     width: 100% !important;
     min-width: 0 !important;
     max-width: none !important;
@@ -328,7 +322,7 @@ st.markdown("""
     text-overflow: clip;
     overflow-wrap: anywhere;
 }
-.soundprint-ranking {
+[data-testid="stHtml"] ol.soundprint-ranking {
     list-style: none;
     padding: 0;
     margin: 0;
@@ -338,16 +332,16 @@ st.markdown("""
     grid-template-columns: 2ch minmax(0, 1fr) auto;
     align-items: start;
     column-gap: 16px;
-    padding-block: 16px;
+    padding-block: 8px;
     border-bottom: 1px solid #343434;
     font-size: 16px;
-    line-height: 1.5;
+    line-height: 1.4;
 }
 .soundprint-ranking .rank-row:last-child { border-bottom: none; }
 .soundprint-ranking .rank-name {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
     min-width: 0;
     overflow-wrap: anywhere;
     font-weight: 500;
@@ -365,6 +359,7 @@ st.markdown("""
     white-space: nowrap;
 }
 .soundprint-ranking .rank-meter {
+    margin-top: 8px;
     background: #383838;
     border-radius: 8px;
     height: 4px;
@@ -382,7 +377,7 @@ st.markdown("""
     }
 }
 @container (max-width: 480px) {
-    :is(.st-key-artist_rank_controls, .st-key-artist_detail_stats) [data-testid="stHorizontalBlock"] {
+    .st-key-artist_detail_stats [data-testid="stHorizontalBlock"] {
         grid-template-columns: minmax(0, 1fr);
     }
     .soundprint-ranking .rank-row { column-gap: 8px; }
@@ -756,14 +751,13 @@ elif section == "Listening activity":
 
 
 elif section == "Artists & tracks":
-    with st.container(key="artist_rank_controls"):
-        rank_col, limit_col = st.columns([2, 1])
-        with rank_col:
-            rank = st.segmented_control("Rank by", ["Minutes", "Events"], default="Minutes",
-                                        required=True, key="artist_rank_metric")
-        with limit_col:
-            top_n = st.selectbox("Number of results", [5, 10, 15, 20, 25], index=1,
-                                 format_func=lambda n: f"Top {n}", key="artist_rank_limit")
+    # Keep the controls together, with native wrapping on smaller screens.
+    with st.container(key="artist_rank_controls", horizontal=True, wrap=True,
+                      horizontal_alignment="left", vertical_alignment="bottom", gap="medium"):
+        rank = st.segmented_control("Rank by", ["Minutes", "Events"], default="Minutes",
+                                    required=True, key="artist_rank_metric", width="content")
+        top_n = st.selectbox("Number of results", [5, 10, 15, 20, 25], index=1,
+                             format_func=lambda n: f"Top {n}", key="artist_rank_limit", width=160)
     metric = "minutes" if rank == "Minutes" else "events"
     st.caption("Bars are scaled to the leading result in each list.")
     with st.container(key="artist_rankings"):
@@ -805,7 +799,9 @@ elif section == "Artists & tracks":
                 chart(fig, "artist_trend", height=285)
             with b:
                 st.markdown(f"**Favorite tracks by {metric}**")
-                ranking_list(track_summary(chosen_df), metric, 7, tracks=True, label="Favorite tracks")
+                # The surrounding dropdown already identifies this artist.
+                ranking_list(track_summary(chosen_df), metric, 7, tracks=True,
+                             label="Favorite tracks", show_artist=False)
     with st.container(key="artist_summary_panel"):
         st.subheader("Artist summary table")
         display = artists.rename(columns={"artist": "Artist", "minutes": "Minutes", "events": "Events",
