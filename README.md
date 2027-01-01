@@ -10,12 +10,16 @@ An independent, privacy-aware music-history explorer. Built for a data science p
 
 The Overview has four primary metrics, a Daily/Monthly listening chart, grouped insights, artist and track rankings, and period comparisons. A clearly labeled fictional demo is available without an account, and the responsive sidebar uses the existing keyboard-accessible Streamlit radio navigation with Material icons.
 
+## Listening activity design
+
+The activity page shares Overview's metric cards, charcoal panels, compact chart labels and responsive layout. Busiest weekday and peak listening hour use separate totals from the filtered heatmap in the chosen time zone; tied peaks are displayed together. These describe total minutes, not typical daily averages. Estimated session counts and selected listening time per session retain the original session-gap definition.
+
 ## What questions does it answer?
 
 | View | Features |
 | --- | --- |
 | Overview | Listening time, events, unique artists/tracks, active days, streaks, repeat share, daily and monthly trends, equal-window comparison, top rankings |
-| Listening activity | Weekday and local-hour heatmap, estimated listening sessions, session duration distribution |
+| Listening activity | Weekday and local-hour heatmap, busiest weekday and peak listening hour by total minutes, estimated listening sessions, weekday totals, session duration distribution |
 | Artists & tracks | Rankings by time or event count, adjustable top-N, individual artist history, aggregate CSV export |
 | Discover | First-observed artists, favorites and repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
 | Data & account | Multi-file import audit, field coverage, duplicate handling, privacy and metric definitions, aggregate exports |
