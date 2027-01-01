@@ -1,40 +1,77 @@
+# Soundprint — Music Listening Analytics
 
-# Spotify Listening Analytics
+An independent, privacy-aware music-history explorer. Built for a data science portfolio, Soundprint transforms Spotify streaming-history exports into an interactive analytical workspace, with a clearly labeled synthetic demo for visitors.
 
-An interactive data analytics dashboard for exploring
-Spotify listening habits using Python.
+[Launch the live dashboard](https://jaskaran-spotify-analytics.streamlit.app/) · [Source repository](https://github.com/JaskaranSChana/Spotify-Data-Analytics)
 
-## Features
+> Demo data, artist names and track names are fictional. This is not an official Spotify product. Actual export compatibility still needs confirmation against a real user export.
 
-- Listening hours and activity statistics
-- Top artists and tracks
-- Monthly listening trends
-- Interactive date filters
-- Spotify streaming history JSON import
-- Demo dataset
+## What questions does it answer?
 
-## Technologies Used
+| View | Features |
+| --- | --- |
+| Overview | Listening time, events, unique artists/tracks, active days, streaks, repeat share, daily and monthly trends, equal-window comparison, top rankings |
+| Listening activity | Weekday and local-hour heatmap, estimated listening sessions, session duration distribution |
+| Artists & tracks | Rankings by time or event count, adjustable top-N, individual artist history, aggregate CSV export |
+| Discover | First-observed artists, favorites and repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
+| Data & account | Multi-file import audit, field coverage, duplicate handling, privacy and metric definitions, aggregate exports |
 
-- Python
-- Pandas
-- NumPy
-- Plotly
-- Streamlit
+## Technology and architecture
 
-## Installation
+- Python 3.12, Pandas, NumPy, Plotly, Streamlit
+- `app.py`: visual presentation, controls, charts and exports
+- `analytics.py`: data ingestion, cleaning, time-zone conversion, features, grouping and metrics; deliberately independent of Streamlit
+- `.streamlit/config.toml`: theme and file-size settings
+- `tests/`: calculation and Streamlit page-execution tests
+- `examples/demo_history.json`: small fictional upload fixture
+- `.github/workflows/tests.yml`: test automation on push and pull requests
+- `AI_WORKFLOW.md`: learning exercises and AI-assisted development prompts
 
-    pip install -r requirements.txt
+## Run locally on macOS
 
-## Run Locally
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+python -m streamlit run app.py
+```
 
-    streamlit run app.py
+The project also works in a compatible Python environment on Linux or Windows (venv activation differs). Open `http://localhost:8501` if the browser does not open automatically.
 
-## Data Privacy
+## Try the importer
 
-The dashboard includes fictional demo data.
-Personal Spotify streaming history is not included
-in this repository.
+Open **Overview** and choose **Explore demo** to try the complete dashboard using fictional data. To try the importer instead, choose **Import listening history**, acknowledge the upload notice, select `examples/demo_history.json`, and click **Analyze history**. The fixture has five music events including one private-session event. By default, four events, three artists, three distinct tracks, and about 9.2 listening minutes (displayed as 0.2 hours) should remain. Turning on private-session events reveals all five records, four tracks, and about 12.2 minutes. Try the 30-second filter to remove the 10-second event. In **Data & account**, check the known flag coverage and use **Clear data and return to overview** when done.
+
+## Metric definitions and methodological limitations
+
+- Listening time is milliseconds played ÷ 60,000. Displayed hours are minutes ÷ 60. Listening events are normalized positive-duration records of at most 24 hours, not Spotify's official qualified-stream metric.
+- Timestamps are event ends in UTC. Local dates and hours derive from the selected time zone; minutes are attributed to the end time, not allocated across bins for long events.
+- Unique tracks use the Spotify track URI when available and normalized artist/title otherwise. Avoid combining overlapping standard and extended exports; track identity is imperfect across formats.
+- Probable duplicate records match timestamp, artist, title and played duration. Ordinary repeated plays at different times remain.
+- Sessions use estimated start time (`event end − played duration`) and a selectable idle gap. Session KPIs are for sessions represented in the filter, and durations sum only selected events.
+- Repeat share is the percentage of selected events whose track occurs more than once in the selected period. Top-five share is the fraction of selected listening minutes attributable to its five leading artists. Effective artist count is the exponential of Shannon entropy of artist time shares: one for complete concentration, and N for N equally listened-to artists.
+- Discovery refers to the first observed artist event in the eligible imported history. It does not assert a true first-ever discovery.
+- Skip and shuffle rates divide true flags by known flags only; standard history might omit these fields. Known private sessions are excluded by default, but missing privacy flags are not proof of public listening.
+- Standard history may not reliably distinguish music from other media. Extended music events missing track/artist metadata are excluded.
+- Genre, mood, audio-feature analysis, recommendations, global listener percentile and official Spotify Wrapped scores are not calculated: the export alone cannot reliably provide them.
+
+## Privacy
+
+For the public deployment use the synthetic demo or a deliberately anonymized fixture. Raw personal history can contain IP addresses, identifiers, timestamps and private-session information. Streamlit transmits uploaded bytes to the server; using a hosted app is **not** the same as local-only processing. The normalizer selects a limited schema rather than preserving unused fields. No raw history is written to disk by the application or included in its repository. Run locally for sensitive data; review exported aggregates before sharing.
+
+## Research and references
+
+- [Spotify: Understanding your data](https://support.spotify.com/us/article/understanding-your-data/) — supported information and extended history fields.
+- [Spotify: 2025 Wrapped methodology](https://newsroom.spotify.com/2025-12-05/wrapped-methodology-explained/) — example of how different metrics answer different listening questions; Soundprint uses its own, separately documented calculations.
+- [Streamlit: upload behavior](https://docs.streamlit.io/knowledge-base/using-streamlit/where-file-uploader-store-when-deleted) and [theming](https://docs.streamlit.io/develop/concepts/configuration/theming) — hosting/privacy and interface configuration.
+
+## Testing
+
+`python -m unittest discover -s tests -v` verifies units, input formats, privacy-field removal, bad rows, duplicate rows, time zones, sessions, discovery, flags, filters, deterministic demo generation all five demo dashboard pages, the welcome screen, simulated JSON file upload, import errors, and clearing session data. The GitHub Actions workflow runs the test suite automatically if committed.
 
 ## Author
 
-Jaskaran Chana
+Jaskaran Chana — Data Science student, San José State University.
+
+Developed using an AI-assisted workflow; code is intended to be reviewed, understood, tested and iterated on by the author.
