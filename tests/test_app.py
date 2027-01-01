@@ -25,6 +25,13 @@ class AppTests(unittest.TestCase):
             at.radio(key="navigation").set_value(section).run()
             self.assertFalse(at.exception, f"{section}: {at.exception}")
             self.assertEqual(at.title[0].value, section)
+            for figure in at.get("plotly_chart"):
+                layout = json.loads(figure.proto.spec)["layout"]
+                self.assertEqual(layout["font"]["size"], 12)
+                self.assertEqual(layout["legend"]["font"]["size"], 12)
+                self.assertEqual(layout["xaxis"]["tickfont"]["size"], 12)
+                self.assertEqual(layout["yaxis"]["tickfont"]["size"], 12)
+
 
     def test_polished_overview_preserves_metrics_and_charts(self):
         at = self.start()
