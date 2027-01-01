@@ -1,4 +1,7 @@
 import json
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
+from unittest.mock import patch
 import unittest
 import pandas as pd
 from analytics import (activity_patterns, import_history, make_demo, enrich, filter_history, metrics,
@@ -48,6 +51,69 @@ class AnalyticsTests(unittest.TestCase):
         frame, audit = import_history([("bad.json", b"no"), ("other.json", payload([{"name": "unrelated"}]))])
         self.assertTrue(frame.empty)
         self.assertEqual(len(audit.warnings), 2)
+
+    @staticmethod
+    def zip_payload(entries):
+        buffer = BytesIO()
+        with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
+            for name, data in entries:
+                archive.writestr(name, data)
+        return buffer.getvalue()
+
+    def test_zip_combines_json_and_deduplicates_across_uploads(self):
+        first = extended("2026-01-01T12:00:00Z", ip_addr="sensitive")
+        second = extended("2026-01-02T12:00:00Z", track="Two")
+        archive = self.zip_payload([
+            ("MyData/Streaming_History_Audio_2025-2026_0.json", payload([first])),
+            ("MyData/Streaming_History_Audio_2026_1.json", payload([first, second])),
+            ("MyData/StreamingHistory_podcast_0.json", b"should never be read"),
+            ("MyData/Userdata.json", b"should never be read"),
+            ("readme.txt", b"not history"),
+        ])
+        frame, audit = import_history([("history.zip", archive), ("loose.json", payload([second]))])
+        self.assertEqual(len(frame), 2)
+        self.assertEqual((audit.uploads, audit.archives, audit.files, audit.supported_files), (2, 1, 3, 3))
+        self.assertEqual((audit.ignored_members, audit.duplicates, audit.input_rows), (3, 2, 4))
+        self.assertEqual(audit.warnings, [])
+        self.assertNotIn("ip_addr", frame.columns)
+
+    def test_zip_basic_filename_and_invalid_archive(self):
+        archive = self.zip_payload([
+            ("Spotify Account Data/StreamingHistory_music_0.json", payload([basic("2026-01-01 12:00")])),
+            ("StreamingHistory1.JSON", payload([basic("2026-01-02 12:00")])),
+            ("StreamingHistory2.json", b"invalid"),
+        ])
+        frame, audit = import_history([("broken.zip", b"not a zip"), ("good.ZIP", archive)])
+        self.assertEqual(len(frame), 2)
+        self.assertEqual((audit.files, audit.supported_files), (3, 2))
+        self.assertEqual(len(audit.warnings), 2)
+        self.assertFalse(audit.errors)
+
+    def test_zip_without_history_or_nested_zip(self):
+        archive = self.zip_payload([("account.json", b"private"), ("nested.zip", b"ignored")])
+        frame, audit = import_history([("other.zip", archive)])
+        self.assertTrue(frame.empty)
+        self.assertEqual((audit.files, audit.ignored_members), (0, 2))
+        self.assertIn("no recognized", audit.warnings[0])
+
+    def test_import_limits_never_return_a_partial_history(self):
+        first = payload([basic("2026-01-01 12:00")])
+        archive = self.zip_payload([("StreamingHistory0.json", payload([basic("2026-01-02 12:00")]))])
+        inputs = [("first.json", first), ("history.zip", archive)]
+        for limit, value in [("MAX_HISTORY_BYTES", len(first)), ("MAX_HISTORY_FILES", 1),
+                             ("MAX_HISTORY_ROWS", 1), ("MAX_UPLOADS", 1),
+                             ("MAX_UPLOAD_BYTES", len(first)), ("MAX_ARCHIVE_MEMBERS", 0)]:
+            with self.subTest(limit=limit), patch("analytics." + limit, value):
+                frame, audit = import_history(inputs)
+                self.assertTrue(frame.empty)
+                self.assertEqual(audit.accepted_rows, 0)
+                self.assertTrue(audit.errors)
+
+    def test_zip_with_all_invalid_rows(self):
+        archive = self.zip_payload([("StreamingHistory0.json", payload([basic("invalid", ms=0)]))])
+        frame, audit = import_history([("history.zip", archive)])
+        self.assertTrue(frame.empty)
+        self.assertEqual((audit.supported_files, audit.excluded_rows, audit.accepted_rows), (1, 1, 0))
 
     def test_timestamps_timezone_and_sessions(self):
         rows = [basic("2026-01-02 00:02", ms=120000), basic("2026-01-02 00:05", ms=120000), basic("2026-01-02 00:50", ms=120000)]

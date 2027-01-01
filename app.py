@@ -6,7 +6,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from analytics import (activity_patterns, artist_summary, compare_windows, daily_trend, discovery_series, enrich,
+from analytics import (MAX_UPLOADS, MAX_UPLOAD_BYTES, activity_patterns, artist_summary,
+                       compare_windows, daily_trend, discovery_series, enrich,
                        end_reason_label, filter_history, first_observed_artists, hourly_heatmap,
                        import_history, listening_profile, make_demo, metrics, rediscover_artists, track_summary)
 
@@ -283,6 +284,8 @@ st.markdown("""
 .st-key-account_coverage,
 .st-key-account_exports,
 .st-key-account_privacy,
+.st-key-import_upload,
+.st-key-import_preview_panel,
 .st-key-welcome_panel {
     background: #202020;
     border-radius: 8px;
@@ -312,6 +315,8 @@ st.markdown("""
 .st-key-account_coverage h3,
 .st-key-account_exports h3,
 .st-key-account_privacy h3,
+.st-key-import_upload h3,
+.st-key-import_preview_panel h3,
 .st-key-welcome_panel h3 {
     padding-block: 0 8px;
     font-size: 24px;
@@ -511,7 +516,7 @@ st.markdown("""
 
 /* Account settings: compact field coverage, native downloads, safe wrapping. */
 :is(.st-key-account_coverage, .st-key-account_audit, .st-key-account_exports,
-    .st-key-account_privacy, .st-key-account_source) {
+    .st-key-account_privacy, .st-key-account_source, .st-key-import_preview_panel) {
     container-type: inline-size;
 }
 [data-testid="stHtml"] ul.soundprint-coverage {
@@ -619,6 +624,26 @@ st.markdown("""
     }
 }
 
+/* Import review: compact metrics that stack on narrow screens. */
+.st-key-import_preview_stats [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+.st-key-import_preview_stats [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+}
+.st-key-import_preview_stats [data-testid="stMetricLabel"] p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+@container (max-width: 520px) {
+    .st-key-import_preview_stats [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
 [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
 @container (max-width: 720px) {
     .st-key-overview_stats [data-testid="stHorizontalBlock"] {
@@ -658,7 +683,8 @@ st.markdown("""
     .st-key-discover_profile, .st-key-discover_journey,
     .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback,
     .st-key-account_source, .st-key-account_coverage,
-    .st-key-account_exports, .st-key-account_privacy { padding: 16px; }
+    .st-key-account_exports, .st-key-account_privacy,
+    .st-key-import_upload, .st-key-import_preview_panel { padding: 16px; }
     .st-key-activity_patterns [data-testid="stMetricValue"],
     .st-key-artist_detail_stats [data-testid="stMetricValue"],
     .st-key-discover_profile_stats [data-testid="stMetricValue"],
@@ -687,6 +713,7 @@ def choose_source(mode, go_overview=True):
     st.session_state["data_revision"] += 1
     st.session_state.pop("imported_history", None)
     st.session_state.pop("import_audit", None)
+    st.session_state.pop("import_preview", None)
     st.session_state.pop("account_pending_action", None)
     if go_overview:
         st.session_state["navigation"] = "Overview"
@@ -700,6 +727,8 @@ section = st.sidebar.radio(
 )
 if section != "Data & account":
     st.session_state.pop("account_pending_action", None)
+if section not in ("Overview", "Data & account"):
+    st.session_state.pop("import_preview", None)
 source = st.session_state["source_mode"]
 revision = st.session_state["data_revision"]
 loaded = source == "demo" or (source == "import" and "imported_history" in st.session_state)
@@ -722,35 +751,108 @@ def welcome_actions(key_prefix):
                  on_click=choose_source, args=("import",))
 
 
+def import_source_summary(audit):
+    """Compact audit detail without exposing the user's filenames."""
+    def count(n, singular, plural):
+        return f"{n:,} {singular if n == 1 else plural}"
+
+    return " · ".join([
+        count(audit.uploads, "upload", "uploads"),
+        count(audit.archives, "ZIP archive", "ZIP archives"),
+        f"{audit.supported_files:,} of {audit.files:,} history files supported",
+        count(audit.ignored_members, "unrelated ZIP entry ignored", "unrelated ZIP entries ignored"),
+    ])
+
+
+def clear_import_preview():
+    """Invalidate a pending review when consent or the selected uploads change."""
+    st.session_state.pop("import_preview", None)
+
+
 def render_import():
-    """Load an explicitly selected export; keep normalized records in session memory only."""
-    st.subheader("Import listening history")
-    st.write("Choose the JSON streaming-history files from your Spotify data download.")
-    st.warning("On the hosted app, use anonymized or fictional files only. Spotify exports may contain personal information. Run Soundprint locally for private history.")
-    consent = st.checkbox("I understand that files are processed by the running app", key=f"consent_{revision}")
-    uploads = st.file_uploader("Streaming-history JSON files", type=["json"], accept_multiple_files=True,
-                               disabled=not consent, key=f"uploads_{revision}")
-    left, right = st.columns(2)
-    analyze = left.button("Analyze history", type="primary", width="stretch", disabled=not consent or not uploads,
-                          key=f"analyze_{revision}")
-    right.button("Back to overview", width="stretch", key="cancel_import", on_click=choose_source,
-                 args=("welcome",))
-    st.caption("Supported: standard and extended streaming-history JSON. Up to 20 files and 80 MB total.")
-    if analyze:
-        if len(uploads) > 20 or sum(f.size for f in uploads) > 80 * 1024 * 1024:
-            st.error("Choose 20 or fewer JSON files with a combined size under 80 MB.")
+    """Preview normalized data before explicitly activating a listening history."""
+    with st.container(key="import_upload"):
+        st.subheader("Import listening history")
+        st.write("Choose a Spotify listening-history ZIP or the individual streaming-history JSON files.")
+        with st.expander("How do I get my listening history?"):
+            st.markdown(
+                "1. Open your Spotify [account privacy page](https://www.spotify.com/account/privacy/).\n"
+                "2. Request Extended Streaming History and follow Spotify's download instructions.\n"
+                "3. For private data, run Soundprint locally and select the downloaded ZIP "
+                "or the individual music history JSON files inside it."
+            )
+        st.warning("On the hosted app, use anonymized or fictional files only. "
+                   "Uploaded files reach the running server, including unrelated data inside ZIPs. "
+                   "Run Soundprint locally for private history.")
+        consent = st.checkbox("I understand that files are processed by the running app",
+                              key=f"consent_{revision}", on_change=clear_import_preview)
+        uploads = st.file_uploader("Listening history (ZIP or JSON)", type=["zip", "json"],
+                                   accept_multiple_files=True, disabled=not consent,
+                                   key=f"uploads_{revision}", on_change=clear_import_preview)
+        if not consent or not uploads:
+            clear_import_preview()
+        pending = st.session_state.get("import_preview")
+        valid_preview = pending is not None and not pending[0].empty and not pending[1].errors
+        st.caption("Up to 20 uploads, 80 MiB total and 80 MiB of expanded history; "
+                   "100 history JSON files and 300,000 source rows per import.")
+        left, right = st.columns(2)
+        analyze = left.button("Preview history", type="secondary" if valid_preview else "primary",
+                              icon=":material/visibility:", width="stretch",
+                              disabled=not consent or not uploads, key=f"analyze_{revision}")
+        right.button("Back to overview", width="stretch", key="cancel_import", on_click=choose_source,
+                     args=("welcome",))
+        if analyze:
+            clear_import_preview()
+            if len(uploads) > MAX_UPLOADS or sum(f.size for f in uploads) > MAX_UPLOAD_BYTES:
+                st.error("Choose 20 or fewer uploads with a combined size of at most 80 MiB.")
+                return
+            with st.spinner("Checking listening history…"):
+                frame, audit = import_history([(f.name, f.getvalue()) for f in uploads])
+            # Only normalized records and the audit are retained for this review.
+            st.session_state["import_preview"] = (frame, audit)
+            st.rerun()
+
+    if pending is None:
+        return
+    frame, audit = pending
+    with st.container(key="import_preview_panel"):
+        st.subheader("Review your import")
+        for error in audit.errors:
+            st.error(error)
+        if audit.errors:
+            st.caption("Nothing was loaded. Select a smaller batch and preview again.")
             return
-        with st.spinner("Reading listening history…"):
-            frame, audit = import_history([(f.name, f.getvalue()) for f in uploads])
+        st.caption(import_source_summary(audit))
         for warning in audit.warnings:
             st.warning(warning)
         if frame.empty:
-            st.error("No valid listening records found. Choose streaming-history files, not other account-data JSON files.")
+            st.error("No valid listening records found. Choose music streaming-history JSON files or a compatible ZIP.")
             return
-        st.session_state["imported_history"] = frame
-        st.session_state["import_audit"] = audit
-        st.session_state["data_revision"] += 1
-        st.rerun()
+
+        with st.container(key="import_preview_stats"):
+            for col, (label, value) in zip(st.columns(3), [
+                ("Accepted events", audit.accepted_rows),
+                ("Excluded / invalid rows", audit.excluded_rows),
+                ("Duplicate rows", audit.duplicates),
+            ]):
+                col.metric(label, f"{value:,}")
+        st.caption(f"History: {frame.timestamp.min():%b %d, %Y} – {frame.timestamp.max():%b %d, %Y} (UTC) "
+                   f"· {audit.input_rows:,} rows from supported files before cleaning.")
+        private_count = int(frame.private.fillna(False).sum())
+        st.caption(f"Known private-session events: {private_count:,} (hidden by default). "
+                   "Unknown privacy flags cannot identify private sessions.")
+        with st.expander("Optional information in accepted history"):
+            coverage_list(frame)
+            st.caption("Missing fields are left unknown. Some charts may be unavailable.")
+        if audit.warnings:
+            st.info("Some files could not be used. Review the warnings before opening the dashboard.")
+        if st.button("Open dashboard", type="primary", icon=":material/arrow_forward:",
+                     width="stretch", key=f"confirm_import_{revision}"):
+            st.session_state["imported_history"] = frame
+            st.session_state["import_audit"] = audit
+            st.session_state["data_revision"] += 1
+            clear_import_preview()
+            st.rerun()
 
 
 def set_account_confirmation(action):
@@ -825,7 +927,7 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
                       args=("demo",))
         st.divider()
         st.markdown("**Spotify connection**")
-        st.caption("Not available yet. Listening-history exports are currently used to load data.")
+        st.caption("Direct account sync is not supported. Use a listening-history export instead.")
 
     with st.container(key="account_coverage"):
         st.subheader("Data coverage")
@@ -856,6 +958,7 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
                     ]
                     for col, (label, value) in zip(st.columns(4), items):
                         col.metric(label, value)
+                st.caption(import_source_summary(audit))
                 st.caption(f"Accepted history: {audit.accepted_rows:,} normalized events before privacy and other filters.")
                 for warning in audit.warnings:
                     st.warning(warning)
@@ -904,7 +1007,7 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
 
     with st.expander("Data definitions and limitations", expanded=False):
         st.markdown("""
-- **Source:** standard or extended streaming-history JSON; music events only when music-specific fields identify them. Basic exports may not distinguish other media.
+- **Source:** standard or extended streaming-history JSON, uploaded individually or inside a compatible ZIP; music events only when music-specific fields identify them. Basic exports may not distinguish other media.
 - **Time:** milliseconds played divided by 60,000. Event timestamps represent playback ends; local dates and hours use your chosen time zone.
 - **Listening event:** a positive-duration record of at most 24 hours with a valid timestamp, artist and track; not an official Spotify stream.
 - **Unique tracks:** track URI when available; otherwise normalized artist and title. Mixing historical export formats can produce imperfect identity matching.

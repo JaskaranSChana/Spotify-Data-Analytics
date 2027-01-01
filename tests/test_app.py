@@ -66,6 +66,7 @@ class AppTests(unittest.TestCase):
         fixture = (ROOT / "examples" / "demo_history.json").read_bytes()
         at.get("file_uploader")[0].upload("demo_history.json", fixture, "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         at.radio(key="navigation").set_value("Listening activity").run()
         self.assertFalse(at.exception, str(at.exception))
         values = {m.label: m.value for m in at.metric}
@@ -141,6 +142,7 @@ class AppTests(unittest.TestCase):
             records.append(row)
         at.get("file_uploader")[0].upload("demo_history.json", json.dumps(records).encode(), "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         at.radio(key="navigation").set_value("Artists & tracks").run()
         self.assertFalse(at.exception, str(at.exception))
         body = self.ranking_html(at, "Top artists")
@@ -176,6 +178,7 @@ class AppTests(unittest.TestCase):
         rows[2]["spotify_track_uri"] = "demo:track:alternate"
         at.get("file_uploader")[0].upload("long.json", json.dumps(rows).encode(), "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         at.radio(key="navigation").set_value("Artists & tracks").run()
         self.assertFalse(at.exception, str(at.exception))
         body = self.ranking_html(at, "Top tracks")
@@ -233,6 +236,7 @@ class AppTests(unittest.TestCase):
         ]
         at.get("file_uploader")[0].upload("basic.json", json.dumps(rows).encode(), "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         at.radio(key="navigation").set_value("Discover").run()
         self.assertFalse(at.exception, str(at.exception))
         self.assertIn("Not enough history yet", [h.value for h in at.subheader])
@@ -265,6 +269,7 @@ class AppTests(unittest.TestCase):
         fixture = (ROOT / "examples" / "demo_history.json").read_bytes()
         at.get("file_uploader")[0].upload("demo_history.json", fixture, "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         next(m for m in at.multiselect if m.label == "Artists (optional)").set_value(["Harbor Theory"]).run()
         next(s for s in at.select_slider if s.label == "Minimum listening duration").set_value(120).run()
         self.assertFalse(at.exception, str(at.exception))
@@ -306,6 +311,7 @@ class AppTests(unittest.TestCase):
         at.get("file_uploader")[0].upload("demo_history.json", fixture, "application/json").run()
         self.assertFalse(at.button(key="analyze_1").disabled)
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         self.assertFalse(at.exception, str(at.exception))
         self.assertEqual(at.session_state["source_mode"], "import")
         values = {metric.label: metric.value for metric in at.metric}
@@ -343,7 +349,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(coverage.count('class="coverage-percent">100%'), 6)
         self.assertEqual([d.proto.label for d in at.get("download_button")],
                          ["Download artist CSV", "Download track CSV", "Download daily CSV"])
-        self.assertTrue(any("Not available yet" in c.value for c in at.caption))
+        self.assertTrue(any("Direct account sync is not supported" in c.value for c in at.caption))
         self.assertFalse(any(b.key == "confirm_clear_data" for b in at.button))
         at.button(key="clear_data").click().run()
         at.radio(key="navigation").set_value("Overview").run()
@@ -361,6 +367,7 @@ class AppTests(unittest.TestCase):
         rows[3]["master_metadata_album_album_name"] = ""
         at.get("file_uploader")[0].upload("history.json", json.dumps(rows).encode(), "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         at.radio(key="navigation").set_value("Data & account").run()
         self.assertFalse(at.exception, str(at.exception))
         coverage = self.ranking_html(at, "Optional field coverage")
@@ -407,6 +414,7 @@ class AppTests(unittest.TestCase):
         self.assertTrue(row["incognito_mode"])
         at.get("file_uploader")[0].upload("private_fixture.json", json.dumps([row]).encode(), "application/json").run()
         at.button(key="analyze_1").click().run()
+        at.button(key="confirm_import_1").click().run()
         at.radio(key="navigation").set_value("Data & account").run()
         self.assertFalse(at.exception, str(at.exception))
         self.assertTrue(any("All available events are excluded" in i.value for i in at.info))
@@ -425,12 +433,64 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("imported_history", at.session_state)
         self.assertTrue(at.get("file_uploader"))
 
+    def test_zip_review_and_explicit_activation(self):
+        from io import BytesIO
+        from zipfile import ZipFile, ZIP_DEFLATED
+
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        at.checkbox(key="consent_1").check().run()
+        rows = json.loads((ROOT / "examples" / "demo_history.json").read_text())
+        buf = BytesIO()
+        with ZipFile(buf, "w", ZIP_DEFLATED) as archive:
+            archive.writestr("MyData/Streaming_History_Audio_2026_0.json", json.dumps(rows[:3]))
+            archive.writestr("MyData/Streaming_History_Audio_2026_1.json", json.dumps(rows[2:]))
+            archive.writestr("MyData/Userdata.json", '{"email": "not-an-import@invalid.example"}')
+        at.get("file_uploader")[0].upload("history.zip", buf.getvalue(), "application/zip").run()
+        at.button(key="analyze_1").click().run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertNotIn("imported_history", at.session_state)
+        self.assertEqual({m.label: m.value for m in at.metric}, {
+            "Accepted events": "5", "Excluded / invalid rows": "0", "Duplicate rows": "1",
+        })
+        self.assertTrue(any("1 unrelated ZIP entry ignored" in c.value for c in at.caption))
+        self.assertTrue(any("Known private-session events: 1" in c.value for c in at.caption))
+        self.assertTrue(any("Optional information in accepted history" == e.label for e in at.expander))
+        at.button(key="confirm_import_1").click().run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertNotIn("import_preview", at.session_state)
+        self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "4")
+        at.radio(key="navigation").set_value("Data & account").run()
+        self.assertTrue(any("1 ZIP archive" in c.value for c in at.caption))
+        self.assertEqual({m.label: m.value for m in at.metric}["Duplicate rows"], "1")
+
+    def test_review_invalidated_by_upload_change_or_consent(self):
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        at.checkbox(key="consent_1").check().run()
+        fixture = (ROOT / "examples" / "demo_history.json").read_bytes()
+        at.get("file_uploader")[0].upload("demo_history.json", fixture, "application/json").run()
+        at.button(key="analyze_1").click().run()
+        self.assertIn("import_preview", at.session_state)
+        at.get("file_uploader")[0].upload("additional.json", fixture, "application/json").run()
+        self.assertNotIn("import_preview", at.session_state)
+        self.assertFalse(any(b.key == "confirm_import_1" for b in at.button))
+        at.button(key="analyze_1").click().run()
+        self.assertIn("import_preview", at.session_state)
+        at.checkbox(key="consent_1").uncheck().run()
+        self.assertNotIn("import_preview", at.session_state)
+        self.assertFalse(any(b.key == "confirm_import_1" for b in at.button))
+        self.assertTrue(at.get("file_uploader")[0].disabled)
+        at.button(key="cancel_import").click().run()
+        self.assertNotIn("import_preview", at.session_state)
+
     def test_malformed_import_and_cancel(self):
         at = self.start()
         at.button(key="welcome_import").click().run()
         at.checkbox(key="consent_1").check().run()
         at.get("file_uploader")[0].upload("broken.json", b"not json", "application/json").run()
         at.button(key="analyze_1").click().run()
+        self.assertFalse(any(b.key == "confirm_import_1" for b in at.button))
         self.assertFalse(at.exception, str(at.exception))
         self.assertTrue(any("No valid listening records" in error.value for error in at.error))
         self.assertNotIn("imported_history", at.session_state)

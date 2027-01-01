@@ -22,7 +22,7 @@ The activity page shares Overview's metric cards, charcoal panels, compact chart
 | Listening activity | Weekday and local-hour heatmap, busiest weekday and peak listening hour by total minutes, estimated listening sessions, weekday totals, session duration distribution |
 | Artists & tracks | Ranked lists with proportional bars, Minutes/Events switch, top 5–25 selector, individual artist metrics and monthly history, favorite tracks, aggregate CSV export |
 | Discover | Rule-based listening style, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
-| Data & account | Listening-history source, optional-field coverage counts and bars, multi-file import audit, privacy and metric definitions, aggregate CSV exports, confirmed clear or replacement of imported history |
+| Data & account | Listening-history source, optional-field coverage counts and bars, ZIP/JSON import review and audit, privacy and metric definitions, aggregate CSV exports, confirmed clear or replacement of imported history |
 
 ## Technology and architecture
 
@@ -48,7 +48,18 @@ The project also works in a compatible Python environment on Linux or Windows (v
 
 ## Try the importer
 
-Open **Overview** and choose **Explore demo** to try the complete dashboard using fictional data. To try the importer instead, choose **Import listening history**, acknowledge the upload notice, select `examples/demo_history.json`, and click **Analyze history**. The fixture has five music events including one private-session event. By default, four events, three artists, three distinct tracks, and about 9.2 listening minutes (displayed as 0.2 hours) should remain. Turning on private-session events reveals all five records, four tracks, and about 12.2 minutes. Turn private-session events off again. In **Artists & tracks**, switch between Minutes and Events and select Harbor Theory to verify its one listening event and one unique track. Rankings use the same filters, with bars scaled to the largest value in each list. Try the 30-second filter to remove the 10-second event. In **Data & account**, check the optional-field coverage and import audit, download filtered CSV aggregates, and choose **Clear listening history**, then **Confirm clear history**, when done. Source management and audit remain available even when no events match the filters. Starting a replacement import for an imported history requires confirmation.
+Open **Overview** and choose **Explore demo** to try the complete dashboard using fictional data. To try the importer instead, choose **Import listening history**, acknowledge the upload notice, select `examples/demo_history.json`, then click **Preview history**. Check the accepted count, excluded and duplicate rows, date range and available optional fields. Click **Open dashboard** to activate the reviewed data. The fixture has five music events including one private-session event. By default, four events, three artists, three distinct tracks, and about 9.2 listening minutes (displayed as 0.2 hours) should remain. Turning on private-session events reveals all five records, four tracks, and about 12.2 minutes. Turn private-session events off again. In **Artists & tracks**, switch between Minutes and Events and select Harbor Theory to verify its one listening event and one unique track. Rankings use the same filters, with bars scaled to the largest value in each list. Try the 30-second filter to remove the 10-second event. In **Data & account**, check the optional-field coverage and import audit, download filtered CSV aggregates, and choose **Clear listening history**, then **Confirm clear history**, when done. Source management and audit remain available even when no events match the filters. Starting a replacement import for an imported history requires confirmation.
+
+### Import your own history (local use recommended)
+
+1. Request **Extended Streaming History** from your [Spotify account privacy page](https://www.spotify.com/account/privacy/).
+2. Run Soundprint locally for private listening history. In the importer, acknowledge the notice and choose the downloaded ZIP, or select individual music history JSON files.
+3. Click **Preview history**. Common Spotify history filenames inside a ZIP (such as `Streaming_History_Audio_2026_0.json` or `StreamingHistory_music_0.json`) are detected automatically. Other ZIP members, including account profile files, are skipped. Individually selected JSON is checked by its data schema.
+4. Review accepted events, invalid/excluded rows, probable duplicates, optional-field coverage and any unreadable files. Only click **Open dashboard** when you are happy with the review. Changing the uploads or withdrawing consent invalidates the preview. The dashboard maintains its existing privacy and other filters.
+
+Each import accepts up to 20 uploads / 80 MiB total, 80 MiB expanded history, 100 history JSON files, 2,000 entries per ZIP, and 300,000 source rows. ZIPs are read in memory without extracting files onto disk; only stored and deflated members are supported. Batches exceeding these limits are rejected entirely. Malformed or unsupported files produce warnings and valid files can still be used after review. Very large archives may need to be reduced to a smaller set of history JSON files; separate imports replace rather than append history. If your archive's naming scheme differs, select the music-history JSON files manually.
+
+There is no automatic Spotify account sync. The importer operates on user-selected exports rather than connecting to Spotify's Web API. Real-world export compatibility still needs local verification.
 
 ## Metric definitions and methodological limitations
 
@@ -68,7 +79,7 @@ Open **Overview** and choose **Explore demo** to try the complete dashboard usin
 
 ## Privacy
 
-For the public deployment use the synthetic demo or a deliberately anonymized fixture. Raw personal history can contain IP addresses, identifiers, timestamps and private-session information. Streamlit transmits uploaded bytes to the server; using a hosted app is **not** the same as local-only processing. The normalizer selects a limited schema rather than preserving unused fields. No raw history is written to disk by the application or included in its repository. Run locally for sensitive data; review exported aggregates before sharing.
+For the public deployment use the synthetic demo or a deliberately anonymized fixture. Raw personal history can contain IP addresses, identifiers, timestamps and private-session information. ZIPs can also include unrelated sensitive account files: although the app skips those members, the full archive is uploaded to the server. Streamlit transmits uploaded bytes to the server; using a hosted app is **not** the same as local-only processing. The normalizer selects a limited schema rather than preserving unused fields. No raw history is written to disk by the application or included in its repository. Run locally for sensitive data; review exported aggregates before sharing.
 
 ## Research and references
 
@@ -78,7 +89,7 @@ For the public deployment use the synthetic demo or a deliberately anonymized fi
 
 ## Testing
 
-`python -m unittest discover -s tests -v` verifies units, input formats, privacy-field removal, bad rows, duplicate rows, time zones, sessions, discovery, flags, filters, deterministic demo generation all five demo dashboard pages, the welcome screen, simulated JSON file upload, import errors, and clearing session data. The GitHub Actions workflow runs the test suite automatically if committed.
+`python -m unittest discover -s tests -v` verifies units, input formats, privacy-field removal, bad rows, duplicate rows, time zones, sessions, discovery, flags, filters, deterministic demo generation all five demo dashboard pages, the welcome screen, simulated JSON and ZIP uploads, archive limits, cross-file deduplication, review confirmation and invalidation, import errors, and clearing session data. The GitHub Actions workflow runs the test suite automatically if committed.
 
 ## Author
 
