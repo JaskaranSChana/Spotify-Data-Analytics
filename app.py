@@ -279,6 +279,10 @@ st.markdown("""
 .st-key-discover_recent,
 .st-key-discover_favorites,
 .st-key-discover_playback,
+.st-key-account_source,
+.st-key-account_coverage,
+.st-key-account_exports,
+.st-key-account_privacy,
 .st-key-welcome_panel {
     background: #202020;
     border-radius: 8px;
@@ -304,6 +308,10 @@ st.markdown("""
 .st-key-discover_recent h3,
 .st-key-discover_favorites h3,
 .st-key-discover_playback h3,
+.st-key-account_source h3,
+.st-key-account_coverage h3,
+.st-key-account_exports h3,
+.st-key-account_privacy h3,
 .st-key-welcome_panel h3 {
     padding-block: 0 8px;
     font-size: 24px;
@@ -500,6 +508,117 @@ st.markdown("""
     .soundprint-discovery-list .discovery-row { gap: 8px; }
 }
 
+
+/* Account settings: compact field coverage, native downloads, safe wrapping. */
+:is(.st-key-account_coverage, .st-key-account_audit, .st-key-account_exports,
+    .st-key-account_privacy, .st-key-account_source) {
+    container-type: inline-size;
+}
+[data-testid="stHtml"] ul.soundprint-coverage {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.soundprint-coverage .coverage-row {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 14ch) 7ch;
+    grid-template-areas: "name meter count percent";
+    align-items: center;
+    column-gap: 16px;
+    padding-block: 8px;
+    border-bottom: 1px solid #343434;
+    font-size: 16px;
+    line-height: 1.4;
+}
+.soundprint-coverage .coverage-row:last-child { border-bottom: none; }
+.soundprint-coverage .coverage-name {
+    grid-area: name;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.soundprint-coverage .coverage-meter {
+    grid-area: meter;
+    background: #383838;
+    border-radius: 8px;
+    height: 6px;
+    overflow: hidden;
+}
+.soundprint-coverage .coverage-meter span {
+    display: block;
+    height: 100%;
+    background: #36C98F;
+    border-radius: inherit;
+}
+.soundprint-coverage .coverage-count {
+    grid-area: count;
+    font-size: 14px;
+    color: #B3B3B3;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.soundprint-coverage .coverage-percent {
+    grid-area: percent;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+.st-key-account_audit [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+}
+.st-key-account_exports [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+}
+:is(.st-key-account_audit, .st-key-account_exports) [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+}
+.st-key-account_audit [data-testid="stMetricLabel"] p {
+    font-size: 16px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.st-key-account_audit [data-testid="stMetricValue"] {
+    font-size: 28px;
+}
+.st-key-account_audit :is([data-testid="stMetricLabel"], [data-testid="stMetricValue"])
+:is([data-testid="stMarkdownContainer"], p) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
+:is(.st-key-account_artist_export, .st-key-account_track_export) {
+    border-bottom: 1px solid #343434;
+    padding-bottom: 16px;
+}
+@container (max-width: 650px) {
+    .st-key-account_audit [data-testid="stHorizontalBlock"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@container (max-width: 520px) {
+    .soundprint-coverage .coverage-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "name percent" "meter meter" "count count";
+        gap: 8px;
+    }
+    .soundprint-coverage .coverage-count { text-align: left; }
+    .st-key-account_exports [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+}
+@container (max-width: 340px) {
+    .st-key-account_audit [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
 @container (max-width: 720px) {
     .st-key-overview_stats [data-testid="stHorizontalBlock"] {
@@ -537,12 +656,15 @@ st.markdown("""
     .st-key-artists_rank_panel, .st-key-tracks_rank_panel,
     .st-key-artist_explorer, .st-key-artist_summary_panel,
     .st-key-discover_profile, .st-key-discover_journey,
-    .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback { padding: 16px; }
+    .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback,
+    .st-key-account_source, .st-key-account_coverage,
+    .st-key-account_exports, .st-key-account_privacy { padding: 16px; }
     .st-key-activity_patterns [data-testid="stMetricValue"],
     .st-key-artist_detail_stats [data-testid="stMetricValue"],
     .st-key-discover_profile_stats [data-testid="stMetricValue"],
     .st-key-discover_playback_stats [data-testid="stMetricValue"] { font-size: 24px; }
     .st-key-discover_profile h3 { font-size: 24px; }
+    .st-key-account_audit [data-testid="stMetricValue"] { font-size: 24px; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -565,6 +687,7 @@ def choose_source(mode, go_overview=True):
     st.session_state["data_revision"] += 1
     st.session_state.pop("imported_history", None)
     st.session_state.pop("import_audit", None)
+    st.session_state.pop("account_pending_action", None)
     if go_overview:
         st.session_state["navigation"] = "Overview"
 
@@ -575,6 +698,8 @@ section = st.sidebar.radio(
     "Dashboard", PAGES, key="navigation", label_visibility="collapsed", width="stretch",
     format_func=lambda page: f":material/{PAGE_ICONS[page]}: {page}",
 )
+if section != "Data & account":
+    st.session_state.pop("account_pending_action", None)
 source = st.session_state["source_mode"]
 revision = st.session_state["data_revision"]
 loaded = source == "demo" or (source == "import" and "imported_history" in st.session_state)
@@ -628,6 +753,167 @@ def render_import():
         st.rerun()
 
 
+def set_account_confirmation(action):
+    st.session_state["account_pending_action"] = action
+
+
+def cancel_account_confirmation():
+    st.session_state.pop("account_pending_action", None)
+
+
+def coverage_list(df):
+    """Optional-field coverage over selected records, never zero-denominator percentages."""
+    fields = [
+        ("Skip information", df.skipped.notna().sum()),
+        ("Shuffle information", df.shuffle.notna().sum()),
+        ("Private-session information", df.private.notna().sum()),
+        ("Playback platform", df.platform.ne("").sum()),
+        ("Album information", df.album.ne("").sum()),
+        ("Playback end reason", df.end_reason.ne("").sum()),
+    ]
+    total = len(df)
+    rows = []
+    for label, count in fields:
+        count = int(count)
+        value = 100 * count / total
+        percent = f"{value:.0f}%" if value.is_integer() else f"{value:.1f}%"
+        rows.append(
+            '<li class="coverage-row">'
+            f'<span class="coverage-name">{escape(label)}</span>'
+            '<span class="coverage-meter" aria-hidden="true">'
+            f'<span style="width:{value:.4f}%"></span></span>'
+            f'<span class="coverage-count">{count:,} / {total:,} events</span>'
+            f'<span class="coverage-percent">{percent}</span></li>'
+        )
+    st.html('<ul class="soundprint-coverage" role="list" aria-label="Optional field coverage">'
+            f'{"".join(rows)}</ul>')
+
+
+def render_account(base=None, audit=None, mode="No history loaded", selected_df=None,
+                   start=None, end=None, zone=None, selection_message=None):
+    """Keep source management accessible even when selected data is unavailable."""
+    has_source = base is not None
+    has_selection = selected_df is not None and not selected_df.empty
+    pending = st.session_state.get("account_pending_action")
+
+    with st.container(key="account_source"):
+        st.subheader("Listening history")
+        if has_source:
+            st.markdown(f"**{mode}** · Active")
+            st.caption(f"{len(base):,} normalized listening events before filters." +
+                       (" No personal data is included." if mode == "Fictional demo" else ""))
+        else:
+            st.write("No listening history loaded.")
+        if mode == "Imported history":
+            st.button("Import listening history", type="primary", icon=":material/upload:",
+                      width="stretch", key="account_import", on_click=set_account_confirmation,
+                      args=("replace",))
+            if pending == "replace":
+                st.warning("Starting a new import clears the current imported history from this session. "
+                           "Your original files and previous downloads will not be deleted.")
+                left, right = st.columns(2)
+                left.button("Continue to import", key="confirm_replace_data", width="stretch",
+                            on_click=choose_source, args=("import", False))
+                right.button("Cancel", key="cancel_replace_data", width="stretch",
+                             on_click=cancel_account_confirmation)
+        else:
+            st.button("Import listening history", type="primary", icon=":material/upload:",
+                      width="stretch", key="account_import", on_click=choose_source,
+                      args=("import", False))
+        if not has_source:
+            st.button("Explore demo", width="stretch", key="account_demo", on_click=choose_source,
+                      args=("demo",))
+        st.divider()
+        st.markdown("**Spotify connection**")
+        st.caption("Not available yet. Listening-history exports are currently used to load data.")
+
+    with st.container(key="account_coverage"):
+        st.subheader("Data coverage")
+        if has_source:
+            private_count = int(base.private.fillna(False).sum())
+            if selected_df is not None:
+                st.caption(f"{len(selected_df):,} selected events · {private_count:,} known private-session events in source.")
+            else:
+                st.caption(f"{private_count:,} known private-session events in source.")
+        if start is not None and end is not None and zone:
+            st.caption(f"{start:%b %d, %Y} – {end:%b %d, %Y} · {zone.replace('_', ' ')}")
+        if has_selection:
+            coverage_list(selected_df)
+            st.caption("Coverage counts records with known values, not whether skip, shuffle or private-session flags are true.")
+        elif selection_message:
+            st.info(selection_message)
+        else:
+            st.info("Import listening history or explore the demo to see data coverage.")
+
+        if audit:
+            with st.expander("Import audit", expanded=bool(audit.warnings)):
+                with st.container(key="account_audit"):
+                    items = [
+                        ("Supported files", f"{audit.supported_files}/{audit.files}"),
+                        ("Source rows", f"{audit.input_rows:,}"),
+                        ("Excluded / invalid", f"{audit.excluded_rows:,}"),
+                        ("Duplicate rows", f"{audit.duplicates:,}"),
+                    ]
+                    for col, (label, value) in zip(st.columns(4), items):
+                        col.metric(label, value)
+                st.caption(f"Accepted history: {audit.accepted_rows:,} normalized events before privacy and other filters.")
+                for warning in audit.warnings:
+                    st.warning(warning)
+
+    with st.container(key="account_exports"):
+        st.subheader("Export data")
+        st.caption("Downloads contain the selected listening history in aggregate form. Review them before sharing.")
+        if has_selection:
+            rows = [
+                ("artist", "Artist statistics", "Listening time, event totals, unique tracks and time share.",
+                 artist_summary(selected_df).round(2), "Download artist CSV", "soundprint_artists.csv"),
+                ("track", "Track statistics", "Artist, track, listening minutes and event totals.",
+                 track_summary(selected_df).drop(columns=["track_key", "label"]).round(2),
+                 "Download track CSV", "soundprint_tracks.csv"),
+                ("daily", "Daily listening", "Daily listening minutes and seven-day averages.",
+                 daily_trend(selected_df, start, end).round(2),
+                 "Download daily CSV", "soundprint_daily.csv"),
+            ]
+            for kind, heading, detail, table, label, filename in rows:
+                with st.container(key=f"account_{kind}_export"):
+                    text_col, button_col = st.columns([2, 1], vertical_alignment="center")
+                    text_col.markdown(f"**{heading}**")
+                    text_col.caption(detail)
+                    button_col.download_button(label, safe_csv(table), filename, "text/csv",
+                                               icon=":material/download:", width="stretch",
+                                               key=f"account_{kind}_csv")
+        else:
+            st.info("Load listening history and select matching events to enable CSV downloads.")
+
+    with st.container(key="account_privacy"):
+        st.subheader("Privacy & data management")
+        st.write("Uploaded files reach the running server. Unused sensitive fields are excluded from normalized results; run Soundprint locally for private listening history.")
+        if has_source:
+            st.button("Clear listening history", icon=":material/delete_outline:", key="clear_data",
+                      on_click=set_account_confirmation, args=("clear",))
+            if pending == "clear":
+                st.warning("Clear the loaded history from this session and return to Overview? "
+                           "Original files and previous downloads will not be deleted.")
+                left, right = st.columns(2)
+                left.button("Confirm clear history", key="confirm_clear_data", width="stretch",
+                            on_click=choose_source, args=("welcome",))
+                right.button("Cancel", key="cancel_clear_data", width="stretch",
+                             on_click=cancel_account_confirmation)
+        else:
+            st.caption("No loaded listening history to clear.")
+
+    with st.expander("Data definitions and limitations", expanded=False):
+        st.markdown("""
+- **Source:** standard or extended streaming-history JSON; music events only when music-specific fields identify them. Basic exports may not distinguish other media.
+- **Time:** milliseconds played divided by 60,000. Event timestamps represent playback ends; local dates and hours use your chosen time zone.
+- **Listening event:** a positive-duration record of at most 24 hours with a valid timestamp, artist and track; not an official Spotify stream.
+- **Unique tracks:** track URI when available; otherwise normalized artist and title. Mixing historical export formats can produce imperfect identity matching.
+- **Duplicates:** same timestamp, artist, track and played duration; removed as probable duplicate export records.
+- **Privacy:** sensitive unused fields are not retained in normalized results. This does not prevent raw files from reaching the server during upload. Use local execution for personal data.
+""")
+    st.markdown("[Spotify data export reference](https://support.spotify.com/us/article/understanding-your-data/) · [Streamlit upload behavior](https://docs.streamlit.io/knowledge-base/using-streamlit/where-file-uploader-store-when-deleted)")
+
+
 # Use the same title sizing and toolbar clearance on every view.
 with st.container(horizontal=True, horizontal_alignment="distribute",
                   vertical_alignment="center", gap="small", key="page_header"):
@@ -654,6 +940,8 @@ if not loaded:
         st.caption("No personal listening history imported.")
     elif source == "import" and section in ("Overview", "Data & account"):
         render_import()
+    elif section == "Data & account":
+        render_account()
     else:
         st.info("Load a listening history to explore this page.")
         welcome_actions("empty_page")
@@ -665,18 +953,6 @@ if source == "demo":
 else:
     base, audit = st.session_state["imported_history"], st.session_state["import_audit"]
     mode = "Imported history"
-
-# Management stays accessible on the account page even if filters return no data.
-if section == "Data & account":
-    st.write("Manage the listening history used across Soundprint.")
-    st.caption(f"Current source: {mode}")
-    a, b = st.columns(2)
-    a.button("Import listening history", type="primary", width="stretch", key="account_import",
-             on_click=choose_source, args=("import", False))
-    b.button("Clear data and return to overview", width="stretch", key="clear_data",
-             on_click=choose_source, args=("welcome",))
-    with st.expander("About Spotify account connections"):
-        st.write("Automatic Spotify connections and personalized recommendations are not available yet. The complete extended listening history must be imported from an export.")
 
 # Global filters are intentionally grouped beneath navigation so the sidebar stays calm.
 with st.sidebar.expander("Filters", expanded=False):
@@ -700,17 +976,33 @@ with st.sidebar.expander("Filters", expanded=False):
         min_seconds = st.select_slider("Minimum listening duration", options=[0, 15, 30, 60, 120], value=0,
                                              format_func=lambda x: "All positive durations" if x == 0 else f"{x} seconds")
 
+# Selection-independent account actions stay available even with no matching data.
+df = None
+start = end = None
+selection_message = None
+selection_level = "warning"
 if eligible.empty:
-    st.warning("All available events are excluded by your private-session setting. Open Filters to include them.")
+    selection_message = "All available events are excluded by your private-session setting. Open Filters to include them."
+elif not isinstance(period, (tuple, list)) or len(period) != 2:
+    selection_message = "Choose both a start and end date in Filters to continue."
+    selection_level = "info"
+else:
+    start, end = period
+    df = filter_history(full, start, end, selected, min_seconds)
+    if df.empty:
+        selection_message = "No events match your filters. Widen the date range, reduce the minimum duration, or clear the artist filter."
+
+if section == "Data & account":
+    render_account(base, audit, mode, df, start, end, zone, selection_message)
     st.stop()
-if not isinstance(period, (tuple, list)) or len(period) != 2:
-    st.info("Choose both a start and end date in Filters to continue.")
-    st.stop()
-start, end = period
-df = filter_history(full, start, end, selected, min_seconds)
-st.caption(f"{mode} · {start:%b %d, %Y} – {end:%b %d, %Y} · {zone.replace('_', ' ')}")
-if df.empty:
-    st.warning("No events match your filters. Widen the date range, reduce the minimum duration, or clear the artist filter.")
+
+if start is not None and end is not None:
+    st.caption(f"{mode} · {start:%b %d, %Y} – {end:%b %d, %Y} · {zone.replace('_', ' ')}")
+if selection_message:
+    if selection_level == "info":
+        st.info(selection_message)
+    else:
+        st.warning(selection_message)
     st.stop()
 
 summary = metrics(df)
@@ -1037,37 +1329,3 @@ elif section == "Discover":
                     "Unknown flag values are excluded; charts show up to eight categories with recorded values. "
                     "No mood, genre, global popularity, or official Wrapped score is inferred.")
 
-else:
-    st.header("Data quality & export")
-    if audit:
-        kpis([("Supported files", f"{audit.supported_files}/{audit.files}"), ("Source rows", f"{audit.input_rows:,}"),
-              ("Excluded / invalid", f"{audit.excluded_rows:,}"), ("Duplicate rows", f"{audit.duplicates:,}")])
-        st.write(f"Accepted history: {audit.accepted_rows:,} normalized events before privacy and other filters.")
-        if audit.warnings:
-            for warning in audit.warnings:
-                st.warning(warning)
-    else:
-        st.success(f"Synthetic dataset: {len(base):,} generated music events. No personal data is included.")
-    private_count = int(base.private.fillna(False).sum())
-    st.write(f"Known private-session events in source: {private_count:,}. Current selection: {len(df):,} events.")
-    coverage = pd.DataFrame({"Optional field": ["Skip flag", "Shuffle flag", "Private flag", "Platform", "Album", "End reason"],
-                             "Available events": [df.skipped.notna().sum(), df.shuffle.notna().sum(), df.private.notna().sum(),
-                                                  df.platform.ne("").sum(), df.album.ne("").sum(), df.end_reason.ne("").sum()]})
-    coverage["Coverage (%)"] = (coverage["Available events"] / len(df) * 100).round(1)
-    st.dataframe(coverage, hide_index=True, width="stretch")
-    st.subheader("Download aggregate results")
-    st.caption("Exports include the selected artists/tracks or daily totals; review the contents before sharing.")
-    c1, c2, c3 = st.columns(3)
-    c1.download_button("Artist CSV", safe_csv(artists.round(2)), "soundprint_artists.csv", "text/csv")
-    c2.download_button("Track CSV", safe_csv(tracks.drop(columns=["track_key", "label"]).round(2)), "soundprint_tracks.csv", "text/csv")
-    c3.download_button("Daily totals CSV", safe_csv(daily.round(2)), "soundprint_daily.csv", "text/csv")
-    with st.expander("Data definitions and limitations", expanded=True):
-        st.markdown("""
-- **Source:** standard or extended streaming-history JSON; music events only when music-specific fields identify them. Basic exports may not distinguish other media.
-- **Time:** milliseconds played divided by 60,000. Event timestamps represent playback ends; local dates and hours use your chosen time zone.
-- **Listening event:** a positive-duration record of at most 24 hours with a valid timestamp, artist and track; not an official Spotify stream.
-- **Unique tracks:** track URI when available; otherwise normalized artist and title. Mixing historical export formats can produce imperfect identity matching.
-- **Duplicates:** same timestamp, artist, track and played duration; removed as probable duplicate export records.
-- **Privacy:** sensitive unused fields are not retained in normalized results. This does not prevent raw files from reaching the server during upload. Use local execution for personal data.
-""")
-    st.markdown("[Spotify data export reference](https://support.spotify.com/us/article/understanding-your-data/) · [Streamlit upload behavior](https://docs.streamlit.io/knowledge-base/using-streamlit/where-file-uploader-store-when-deleted)")
