@@ -1,0 +1,277 @@
+"""Pure, testable music-listening analytics. No network calls or file writes."""
+from dataclasses import dataclass, field
+import json
+import numpy as np
+import pandas as pd
+
+
+@dataclass
+class ImportReport:
+    files: int = 0
+    supported_files: int = 0
+    input_rows: int = 0
+    excluded_rows: int = 0
+    duplicates: int = 0
+    accepted_rows: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+
+COLUMNS = ["timestamp", "artist", "track", "track_key", "album", "minutes",
+           "platform", "skipped", "shuffle", "private", "end_reason"]
+
+
+def parse_bool(value):
+    """Preserve unknown values rather than confusing them with False."""
+    if value is True or value is False:
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        return {"true": True, "false": False, "1": True, "0": False}.get(value.strip().lower())
+    return None
+
+
+def clean_text(series):
+    return series.where(series.notna(), "").astype(str).str.strip()
+
+
+def normalize_frame(raw):
+    """Normalize standard and extended Spotify music-history formats.
+
+    Only the fields used by the dashboard leave this function. Extended podcast
+    rows without music metadata are excluded. Basic exports cannot always
+    distinguish music from other media.
+    """
+    extended = {"ts", "ms_played", "master_metadata_album_artist_name", "master_metadata_track_name"}
+    basic = {"endTime", "msPlayed", "artistName", "trackName"}
+    if extended.issubset(raw.columns):
+        time, duration = "ts", "ms_played"
+        artist, track = "master_metadata_album_artist_name", "master_metadata_track_name"
+    elif basic.issubset(raw.columns):
+        time, duration = "endTime", "msPlayed"
+        artist, track = "artistName", "trackName"
+    else:
+        raise ValueError("unsupported history format")
+
+    def optional(name):
+        return raw[name] if name in raw else pd.Series(None, index=raw.index, dtype=object)
+
+    out = pd.DataFrame(index=raw.index)
+    out["timestamp"] = pd.to_datetime(raw[time], errors="coerce", utc=True, format="mixed")
+    out["artist"] = clean_text(raw[artist])
+    out["track"] = clean_text(raw[track])
+    out["album"] = clean_text(optional("master_metadata_album_album_name"))
+    # Prefer the stable track URI; fall back to artist/title for standard exports.
+    uri = clean_text(optional("spotify_track_uri"))
+    fallback = out["artist"].str.casefold() + " | " + out["track"].str.casefold()
+    out["track_key"] = uri.where(uri.ne(""), fallback)
+    out["minutes"] = pd.to_numeric(raw[duration], errors="coerce") / 60000
+    out["platform"] = clean_text(optional("platform"))
+    out["end_reason"] = clean_text(optional("reason_end"))
+    for output, source in [("skipped", "skipped"), ("shuffle", "shuffle"), ("private", "incognito_mode")]:
+        out[output] = optional(source).map(parse_bool).astype("boolean")
+    valid = (out.timestamp.notna() & out.artist.ne("") & out.track.ne("") &
+             out.minutes.gt(0) & out.minutes.le(24 * 60) & np.isfinite(out.minutes))
+    return out.loc[valid, COLUMNS].copy(), int((~valid).sum())
+
+
+def import_history(files):
+    """Accept (filename, bytes) pairs; return normalized records and an audit."""
+    report = ImportReport()
+    frames = []
+    for i, (name, payload) in enumerate(files, 1):
+        report.files += 1
+        try:
+            rows = json.loads(payload.decode("utf-8-sig"))
+            if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+                raise ValueError("expected a JSON array of listening-event objects")
+            if not rows:
+                report.warnings.append(f"File {i}: empty history.")
+                continue
+            raw = pd.DataFrame(rows)
+            frame, excluded = normalize_frame(raw)
+            report.supported_files += 1
+            report.input_rows += len(raw)
+            report.excluded_rows += excluded
+            frames.append(frame)
+        except (ValueError, UnicodeError, TypeError, OverflowError):
+            report.warnings.append(f"File {i}: invalid JSON or unsupported streaming-history format.")
+    if not frames:
+        return pd.DataFrame(columns=COLUMNS), report
+    combined = pd.concat(frames, ignore_index=True)
+    before = len(combined)
+    # Duplicate identity uses the normalized title/artist/time/duration, allowing
+    # repeated legitimate plays at different timestamps to remain.
+    combined = combined.drop_duplicates(subset=["timestamp", "artist", "track", "minutes"])
+    report.duplicates = before - len(combined)
+    report.accepted_rows = len(combined)
+    return combined.sort_values("timestamp").reset_index(drop=True), report
+
+
+def make_demo(seed=19):
+    """Create fictional, structured listening sessions with seasonal variation."""
+    rng = np.random.default_rng(seed)
+    catalog = {
+        "Solstice Arcade": ["Glass Horizon", "Daybreak Circuit", "Signal in the Rain", "Blue Meridian"],
+        "Juniper Atlas": ["Northbound", "Open Water", "Wildflower Static", "Paper Maps"],
+        "Velvet Transit": ["Quiet Terminal", "Night Ferry", "Coastline 04", "Last Connection"],
+        "Lunar Assembly": ["Orbit Lines", "Soft Gravity", "Moonlit Relay", "Zero Hour"],
+        "Mira Vale": ["Violet Skies", "Stillwater", "Silver Thread", "After the Rain"],
+        "Harbor Theory": ["Salt Air", "South Pier", "Tidal Memory", "Low Light"],
+        "Cedar Echo": ["Mountain Signal", "Amber Roads", "A Quiet Place", "Evergreen"],
+        "Parallel Color": ["Chroma Drift", "Tangerine Hour", "Ultraviolet", "Spectrum"],
+        "Glass District": ["City Lines", "Voltage Garden", "Late Arrival", "Overpass"],
+        "Nova Orchard": ["Fruit of the Sun", "Soft Seasons", "Cloud Steps", "Golden Fields"],
+        "Static Bloom": ["Neon Fern", "Electric Petals", "Green Current", "Slow Motion"],
+        "Indigo Passage": ["Night Crossing", "Hollow Sky", "Azure Room", "Beyond the Bridge"],
+        "Quartz Harbor": ["Crystal Tide", "Lost Lantern", "Sea Glass", "First Light"],
+        "Echo Orchard": ["Spiral Garden", "Morning Loom", "Rain Frame", "Quiet Branch"],
+        "Copper Current": ["Brass Horizon", "Signal Path", "Last Ember", "Copper Coast"],
+        "Atlas Fern": ["Green Atlas", "River Map", "Light Shelter", "Open Trail"],
+        "Saffron Field": ["Soft Gold", "Sunlit Window", "Autumn Code", "Saffron Moon"],
+        "Sable Meridian": ["Dark Meridian", "Midnight Lines", "Black Sand", "Distant Lantern"],
+    }
+    names = list(catalog)
+    rows = []
+    for day in pd.date_range("2026-01-01", "2026-12-31", tz="UTC"):
+        if rng.random() < (0.16 if day.dayofweek < 5 else 0.09):
+            continue
+        num_sessions = rng.integers(1, 4)
+        for hour in sorted(rng.choice([3, 6, 12, 15, 18, 21, 23], num_sessions, replace=False)):
+            start = day + pd.Timedelta(hours=int(hour), minutes=int(rng.integers(0, 30)))
+            platform = rng.choice(["Mobile", "Desktop", "Web player"], p=[.67, .24, .09])
+            available = min(len(names), 6 + day.month)
+            weights = np.linspace(2.3, .4, available)
+            weights = np.roll(weights, (day.month - 1) // 3)
+            weights /= weights.sum()
+            for _ in range(int(rng.integers(3, 14))):
+                artist = str(rng.choice(names[:available], p=weights))
+                track = str(rng.choice(catalog[artist], p=[.48, .27, .16, .09]))
+                if rng.random() < .09:
+                    track = f"Field Notes Vol. {len(rows) + 1}"
+                skipped = bool(rng.random() < .15)
+                minutes = float(rng.uniform(.08, .5) if skipped else rng.uniform(2.2, 5.0))
+                end = start + pd.Timedelta(minutes=minutes)
+                rows.append({"timestamp": end, "artist": artist, "track": track,
+                             "track_key": artist + " | " + track, "album": "Demo collection",
+                             "minutes": minutes, "platform": platform, "skipped": skipped,
+                             "shuffle": bool(rng.random() < .6), "private": False,
+                             "end_reason": "fwdbtn" if skipped else "trackdone"})
+                start = end + pd.Timedelta(seconds=int(rng.integers(0, 12)))
+    frame = pd.DataFrame(rows, columns=COLUMNS)
+    for col in ("skipped", "shuffle", "private"):
+        frame[col] = frame[col].astype("boolean")
+    return frame.sort_values("timestamp").reset_index(drop=True)
+
+
+def enrich(df, timezone="America/Los_Angeles", session_gap=30):
+    """Time features and approximate sessions from the full eligible history.
+
+    Spotify timestamps are event ends; estimated start = end minus played time.
+    A new session begins if idle gap since prior recorded end exceeds threshold.
+    Session gaps are calculated before date/artist/duration filters.
+    """
+    out = df.sort_values("timestamp").reset_index(drop=True).copy()
+    out["local_time"] = out.timestamp.dt.tz_convert(timezone)
+    out["day"] = out.local_time.dt.tz_localize(None).dt.normalize()
+    out["hour"] = out.local_time.dt.hour
+    out["weekday"] = out.local_time.dt.dayofweek
+    prior_end = out.timestamp.cummax().shift()
+    approx_start = out.timestamp - pd.to_timedelta(out.minutes, unit="m")
+    gap = (approx_start - prior_end).dt.total_seconds() / 60
+    out["session"] = (gap.gt(session_gap) | gap.isna()).cumsum()
+    return out
+
+
+def filter_history(df, start, end, artists=None, min_seconds=0):
+    mask = (df.day.ge(pd.Timestamp(start)) & df.day.le(pd.Timestamp(end)) &
+            df.minutes.ge(min_seconds / 60))
+    if artists:
+        mask &= df.artist.isin(artists)
+    return df.loc[mask].copy()
+
+
+def known_rate(series):
+    known = series.dropna()
+    return float(known.mean() * 100) if len(known) else None
+
+
+def longest_streak(days):
+    d = pd.Series(pd.to_datetime(days)).drop_duplicates().sort_values().reset_index(drop=True)
+    if d.empty:
+        return 0
+    groups = d.diff().dt.days.ne(1).cumsum()
+    return int(groups.value_counts().max())
+
+
+def artist_summary(df):
+    out = df.groupby("artist").agg(minutes=("minutes", "sum"), events=("track", "size"), tracks=("track_key", "nunique")).reset_index()
+    out["share_pct"] = out.minutes / out.minutes.sum() * 100 if len(out) else 0
+    return out.sort_values("minutes", ascending=False).reset_index(drop=True)
+
+
+def track_summary(df):
+    # Group by identifier; retain representative artist/title for display.
+    out = df.groupby("track_key").agg(artist=("artist", "first"), track=("track", "first"),
+                                       minutes=("minutes", "sum"), events=("track", "size")).reset_index()
+    out["label"] = out.track + " — " + out.artist
+    return out.sort_values("minutes", ascending=False).reset_index(drop=True)
+
+
+def metrics(df):
+    if df.empty:
+        return {"hours": 0., "events": 0, "artists": 0, "tracks": 0, "active_days": 0, "streak": 0,
+                "sessions": 0, "median_session_minutes": 0., "repeat_share": 0., "top5_share": 0.,
+                "skip_rate": None, "shuffle_rate": None, "effective_artists": 0.}
+    tracks = df.groupby("track_key").size()
+    repeat_events = tracks[tracks > 1].sum()
+    artists = artist_summary(df)
+    session_minutes = df.groupby("session").minutes.sum()
+    shares = artists.share_pct.to_numpy() / 100
+    effective_artists = float(np.exp(-np.sum(shares * np.log(shares))))
+    return {"hours": float(df.minutes.sum() / 60), "events": len(df),
+            "artists": df.artist.nunique(), "tracks": df.track_key.nunique(),
+            "active_days": df.day.nunique(), "streak": longest_streak(df.day),
+            "sessions": df.session.nunique(), "median_session_minutes": float(session_minutes.median()),
+            "repeat_share": float(repeat_events / len(df) * 100),
+            "top5_share": float(artists.head(5).share_pct.sum()),
+            "skip_rate": known_rate(df.skipped), "shuffle_rate": known_rate(df.shuffle),
+            "effective_artists": effective_artists}
+
+
+def daily_trend(df, start, end):
+    index = pd.date_range(start, end, freq="D")
+    daily = df.groupby("day").minutes.sum().reindex(index, fill_value=0).rename("minutes").to_frame()
+    daily["rolling_7d"] = daily.minutes.rolling(7, min_periods=1).mean()
+    return daily.rename_axis("date").reset_index()
+
+
+def hourly_heatmap(df):
+    return (df.pivot_table(index="weekday", columns="hour", values="minutes", aggfunc="sum", fill_value=0)
+            .reindex(index=range(7), columns=range(24), fill_value=0))
+
+
+def discovery_series(full, filtered, start, end):
+    """First-observed artist within imported eligible history, not first-ever."""
+    first = full.groupby("artist").day.min()
+    artists = filtered.artist.unique()
+    dates = first[first.index.isin(artists)]
+    new = dates[(dates >= pd.Timestamp(start)) & (dates <= pd.Timestamp(end))]
+    periods = pd.period_range(start, end, freq="M")
+    month_counts = new.dt.to_period("M").value_counts().reindex(periods, fill_value=0).sort_index()
+    return pd.DataFrame({"month": month_counts.index.to_timestamp(), "new_artists": month_counts.to_numpy()})
+
+
+def compare_windows(df, end, days=30):
+    """Two equal, adjacent calendar windows ending at the selected date."""
+    end = pd.Timestamp(end)
+    recent_start = end - pd.Timedelta(days=days - 1)
+    prior_end = recent_start - pd.Timedelta(days=1)
+    prior_start = prior_end - pd.Timedelta(days=days - 1)
+    rows = []
+    for label, start, finish in [("Previous", prior_start, prior_end), ("Recent", recent_start, end)]:
+        window = df.loc[df.day.between(start, finish)]
+        rows.append({"period": label, "start": start, "end": finish,
+                     "minutes": float(window.minutes.sum()), "events": len(window),
+                     "artists": window.artist.nunique()})
+    return pd.DataFrame(rows)
