@@ -21,7 +21,7 @@ The activity page shares Overview's metric cards, charcoal panels, compact chart
 | Overview | Listening time, events, unique artists/tracks, active days, streaks, repeat share, daily and monthly trends, equal-window comparison, top rankings |
 | Listening activity | Weekday and local-hour heatmap, busiest weekday and peak listening hour by total minutes, estimated listening sessions, weekday totals, session duration distribution |
 | Artists & tracks | Ranked lists with proportional bars, Minutes/Events switch, top 5–25 selector, individual artist metrics and monthly history, favorite tracks, aggregate CSV export |
-| Discover | First-observed artists, favorites and repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
+| Discover | Rule-based listening style, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
 | Data & account | Multi-file import audit, field coverage, duplicate handling, privacy and metric definitions, aggregate exports |
 
 ## Technology and architecture
@@ -59,6 +59,9 @@ Open **Overview** and choose **Explore demo** to try the complete dashboard usin
 - Sessions use estimated start time (`event end − played duration`) and a selectable idle gap. Session KPIs are for sessions represented in the filter, and durations sum only selected events.
 - Repeat share is the percentage of selected events whose track occurs more than once in the selected period. Top-five share is the fraction of selected listening minutes attributable to its five leading artists. Effective artist count is the exponential of Shannon entropy of artist time shares: one for complete concentration, and N for N equally listened-to artists.
 - Discovery refers to the first observed artist event in the eligible imported history. It does not assert a true first-ever discovery.
+- Discover lists up to five artists first observed in the eligible history during the selected date range who have at least one matching filtered event; their displayed minutes use the selected filters.
+- Listening style is a descriptive rule, not a personality assessment or ML prediction. It requires at least 30 selected events and 7 active days. Repeat-track event share of 75% or higher is The Loyal Listener; 35% or lower is The Variety Seeker; between those values is The Mix Maker.
+- Rediscover favorites compares the last two adjacent 30-day calendar windows entirely within the selected date range. Each needs at least 3 active listening days. An earlier top-five artist by time qualifies with at least 10 minutes and 3 events across 2 days in the earlier window and at least a 25% drop in minutes in the latest window. Results are ordered by earlier listening minutes, not predicted preference. Incomplete history or changes in overall listening can affect this comparison; it does not prove a change in taste.
 - Skip and shuffle rates divide true flags by known flags only; standard history might omit these fields. Known private sessions are excluded by default, but missing privacy flags are not proof of public listening.
 - Standard history may not reliably distinguish music from other media. Extended music events missing track/artist metadata are excluded.
 - Genre, mood, audio-feature analysis, recommendations, global listener percentile and official Spotify Wrapped scores are not calculated: the export alone cannot reliably provide them.

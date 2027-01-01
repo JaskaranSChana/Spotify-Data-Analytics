@@ -7,8 +7,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analytics import (activity_patterns, artist_summary, compare_windows, daily_trend, discovery_series, enrich,
-                       filter_history, hourly_heatmap, import_history, make_demo,
-                       metrics, track_summary)
+                       end_reason_label, filter_history, first_observed_artists, hourly_heatmap,
+                       import_history, listening_profile, make_demo, metrics, rediscover_artists, track_summary)
 
 st.set_page_config(page_title="Soundprint | Music Analytics", layout="wide", initial_sidebar_state="auto")
 ACCENT, MUTED, LIGHT_GRAY = "#36C98F", "#A3A3A3", "#D6D6D6"
@@ -38,7 +38,7 @@ def kpis(items):
                 st.metric(label, value)
 
 
-def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_labels=False):
+def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_labels=False, height=None):
     top = table.nlargest(n, metric).copy()
     metric_label = "Listening minutes" if metric == "minutes" else "Listening events"
     # Explicit category order avoids ambiguity when rows have tied values.
@@ -54,7 +54,7 @@ def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_
     fig.update_yaxes(categoryorder="array", categoryarray=top.display.tolist(), autorange="reversed", showgrid=False)
     fig.update_traces(customdata=top[label].astype(str).tolist(),
                       hovertemplate="%{customdata}<br>%{x:,.1f}<extra></extra>")
-    chart(fig, key, height=max(290, 38 * len(top) + 84))
+    chart(fig, key, height=height if height is not None else max(290, 38 * len(top) + 84))
 
 
 def ranking_list(table, metric, n, *, tracks=False, label, show_artist=True):
@@ -94,6 +94,20 @@ def ranking_list(table, metric, n, *, tracks=False, label, show_artist=True):
     # Imported artist/track names are untrusted text, never raw HTML.
     # The only inline style value is a bounded numeric percentage.
     st.html(f'<ol class="soundprint-ranking" role="list" aria-label="{escape(label, quote=True)}">{"".join(rows)}</ol>')
+
+
+def discovery_list(items, label):
+    """Readable, unranked list with escaped imported metadata."""
+    rows = []
+    for name, detail, value in items:
+        rows.append(
+            '<li class="discovery-row"><div class="discovery-name">'
+            f'<span>{escape(str(name))}</span>'
+            f'<span class="discovery-detail">{escape(str(detail))}</span></div>'
+            f'<span class="discovery-value">{escape(str(value))}</span></li>'
+        )
+    st.html(f'<ul class="soundprint-discovery-list" role="list" aria-label="{escape(label, quote=True)}">'
+            f'{"".join(rows)}</ul>')
 
 
 def pct(value):
@@ -260,6 +274,11 @@ st.markdown("""
 .st-key-tracks_rank_panel,
 .st-key-artist_explorer,
 .st-key-artist_summary_panel,
+.st-key-discover_profile,
+.st-key-discover_journey,
+.st-key-discover_recent,
+.st-key-discover_favorites,
+.st-key-discover_playback,
 .st-key-welcome_panel {
     background: #202020;
     border-radius: 8px;
@@ -280,6 +299,11 @@ st.markdown("""
 .st-key-tracks_rank_panel h3,
 .st-key-artist_explorer h3,
 .st-key-artist_summary_panel h3,
+.st-key-discover_profile h3,
+.st-key-discover_journey h3,
+.st-key-discover_recent h3,
+.st-key-discover_favorites h3,
+.st-key-discover_playback h3,
 .st-key-welcome_panel h3 {
     padding-block: 0 8px;
     font-size: 24px;
@@ -384,6 +408,98 @@ st.markdown("""
     .soundprint-ranking .rank-value { white-space: normal; overflow-wrap: anywhere; max-width: 13ch; }
 }
 
+
+/* Discover: a descriptive profile, compact lists and responsive details. */
+.st-key-discover_profile h3 {
+    color: #36C98F;
+    font-size: 32px;
+}
+.st-key-discover_profile_stats {
+    border-top: 1px solid #383838;
+    padding-top: 16px;
+}
+:is(.st-key-discover_profile_stats, .st-key-discover_artist_lists,
+    .st-key-discover_playback_stats, .st-key-discover_playback_charts) {
+    container-type: inline-size;
+}
+:is(.st-key-discover_profile_stats, .st-key-discover_artist_lists,
+    .st-key-discover_playback_stats, .st-key-discover_playback_charts) [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+.st-key-discover_profile_stats [data-testid="stHorizontalBlock"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+:is(.st-key-discover_profile_stats, .st-key-discover_artist_lists,
+    .st-key-discover_playback_stats, .st-key-discover_playback_charts) [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+}
+:is(.st-key-discover_profile_stats, .st-key-discover_playback_stats) [data-testid="stMetricLabel"] p {
+    font-size: 16px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+:is(.st-key-discover_profile_stats, .st-key-discover_playback_stats) [data-testid="stMetricValue"] {
+    font-size: 32px;
+}
+:is(.st-key-discover_profile_stats, .st-key-discover_playback_stats)
+:is([data-testid="stMetricLabel"], [data-testid="stMetricValue"])
+:is([data-testid="stMarkdownContainer"], p) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
+[data-testid="stHtml"] ul.soundprint-discovery-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.soundprint-discovery-list .discovery-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 16px;
+    padding-block: 8px;
+    border-bottom: 1px solid #343434;
+    font-size: 16px;
+    line-height: 1.4;
+}
+.soundprint-discovery-list .discovery-row:last-child { border-bottom: none; }
+.soundprint-discovery-list .discovery-name {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-weight: 500;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.soundprint-discovery-list .discovery-detail {
+    font-size: 14px;
+    color: #B3B3B3;
+    font-weight: 400;
+}
+.soundprint-discovery-list .discovery-value {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    max-width: 14ch;
+}
+@container (max-width: 720px) {
+    :is(.st-key-discover_artist_lists, .st-key-discover_playback_charts) [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+@container (max-width: 480px) {
+    :is(.st-key-discover_profile_stats, .st-key-discover_playback_stats) [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .soundprint-discovery-list .discovery-row { gap: 8px; }
+}
+
 [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
 @container (max-width: 720px) {
     .st-key-overview_stats [data-testid="stHorizontalBlock"] {
@@ -419,9 +535,14 @@ st.markdown("""
     .st-key-activity_heatmap, .st-key-activity_patterns,
     .st-key-activity_weekday, .st-key-activity_sessions,
     .st-key-artists_rank_panel, .st-key-tracks_rank_panel,
-    .st-key-artist_explorer, .st-key-artist_summary_panel { padding: 16px; }
+    .st-key-artist_explorer, .st-key-artist_summary_panel,
+    .st-key-discover_profile, .st-key-discover_journey,
+    .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback { padding: 16px; }
     .st-key-activity_patterns [data-testid="stMetricValue"],
-    .st-key-artist_detail_stats [data-testid="stMetricValue"] { font-size: 24px; }
+    .st-key-artist_detail_stats [data-testid="stMetricValue"],
+    .st-key-discover_profile_stats [data-testid="stMetricValue"],
+    .st-key-discover_playback_stats [data-testid="stMetricValue"] { font-size: 24px; }
+    .st-key-discover_profile h3 { font-size: 24px; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -810,41 +931,111 @@ elif section == "Artists & tracks":
         st.download_button("Download artist summary CSV", safe_csv(display), "soundprint_artists.csv", "text/csv")
 
 elif section == "Discover":
-    st.caption("Explore listening discovery and behavior. Personalized recommendations are planned, not available yet.")
+    # The descriptive profile and all counts use the same existing filters.
+    new_artists = first_observed_artists(full, df, start, end)
     new = discovery_series(full, df, start, end)
-    kpis([("First-observed artists in period", f"{new.new_artists.sum():,}"),
-          ("Events on repeat tracks", f"{summary['repeat_share']:.1f}%"),
-          ("Top-five artist time share", f"{summary['top5_share']:.1f}%"),
-          ("Effective artist count", f"{summary['effective_artists']:.1f}")])
-    with st.container(border=True):
-        st.subheader("Artist discovery over time")
+    profile_name, profile_description = listening_profile(summary)
+    with st.container(key="discover_profile"):
+        st.markdown("**Your listening style**")
+        st.subheader(profile_name)
+        st.write(profile_description)
+        st.caption("A rule-based description of this selection, not a personality assessment.")
+        with st.container(key="discover_profile_stats"):
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Events on repeat tracks", f"{summary['repeat_share']:.1f}%")
+            c2.metric("First-observed artists", f"{len(new_artists):,}")
+            c3.metric("Time with top 5 artists", f"{summary['top5_share']:.1f}%")
+
+    with st.container(key="discover_journey"):
+        st.subheader("Your discovery journey")
         fig = px.bar(new, x="month", y="new_artists", color_discrete_sequence=[ACCENT],
-                     labels={"month":"Month", "new_artists":"First-observed artists"})
-        chart(fig, "discovery")
-        st.caption("Discovery means an artist's earliest observed event in the eligible imported history, not your true first-ever listen. Repeat share is the fraction of filtered events belonging to tracks that occur more than once in the selected period. Effective artist count is exp(Shannon entropy of artist listening-time shares): 1 means all time goes to one artist; larger values indicate more balanced listening.")
-    st.subheader("Playback behavior")
-    known_skip = int(df.skipped.notna().sum())
-    known_shuffle = int(df.shuffle.notna().sum())
-    kpis([("Skip rate (known flags)", pct(summary["skip_rate"])), ("Shuffle rate (known flags)", pct(summary["shuffle_rate"]))])
-    st.caption(f"Skip flag coverage: {known_skip:,}/{len(df):,} events. Shuffle flag coverage: {known_shuffle:,}/{len(df):,} events. Unknown flags are excluded from rate denominators.")
-    a, b = st.columns(2)
-    with a:
-        with st.container(border=True):
-            st.subheader("Playback platform")
-            platforms = df.loc[df.platform.ne("")].groupby("platform").minutes.sum().rename("minutes").reset_index()
-            if platforms.empty:
-                st.info("Platform details aren't available in this history format.")
-            else:
-                rank_chart(platforms, "platform", "platforms", n=8, color=MUTED)
-    with b:
-        with st.container(border=True):
-            st.subheader("Why events ended")
-            reasons = df.loc[df.end_reason.ne("")].groupby("end_reason").size().rename("events").reset_index()
-            if reasons.empty:
-                st.info("End-reason details aren't available in this history format.")
-            else:
-                rank_chart(reasons, "end_reason", "end_reasons", n=8, metric="events", color=LIGHT_GRAY)
-    st.caption("Skip, shuffle, device and end reason depend on extended-history fields. No mood, genre, global popularity, or official Wrapped score is inferred.")
+                     labels={"month": "Month", "new_artists": "Artists"})
+        fig.update_xaxes(showgrid=False)
+        fig.update_yaxes(rangemode="tozero", tickformat=",d",
+                         dtick=1 if new.new_artists.max() <= 10 else None)
+        fig.update_traces(hovertemplate="%{x|%b %Y}<br>%{y:d} first-observed artists<extra></extra>")
+        chart(fig, "discovery", height=250)
+        st.caption("Artists first observed in your eligible listening history, by month.")
+
+    favorites, favorite_status = rediscover_artists(df, start, end)
+    with st.container(key="discover_artist_lists"):
+        a, b = st.columns(2, gap="medium")
+        with a:
+            with st.container(key="discover_recent"):
+                st.subheader("Recent discoveries")
+                if new_artists.empty:
+                    st.info("No artists first appeared in your history during the selected dates.")
+                else:
+                    discovery_list([
+                        (row.artist, f"First seen {row.first_seen:%b %d, %Y}",
+                         f"{row.minutes:,.1f} min")
+                        for row in new_artists.head(5).itertuples(index=False)
+                    ], "Recent discoveries")
+                st.caption("Up to five most recently first-observed artists. Minutes use the selected filters.")
+        with b:
+            with st.container(key="discover_favorites"):
+                st.subheader("Rediscover favorites")
+                if favorite_status == "short_range":
+                    st.info("Select at least 60 calendar days to compare two 30-day periods.")
+                elif favorite_status == "sparse":
+                    st.info("Both 30-day periods need at least three active listening days.")
+                elif favorites.empty:
+                    st.info("None of the earlier top five artists meet the rediscovery rule in this selection.")
+                else:
+                    discovery_list([
+                        (row.artist, f"{row.previous_minutes:,.1f} → {row.recent_minutes:,.1f} min",
+                         f"{row.decline_pct:.0f}% less")
+                        for row in favorites.itertuples(index=False)
+                    ], "Rediscover favorites")
+                st.caption("Earlier vs latest 30 days, ending on the selected end date. Shows past favorites with at least 25% less listening time.")
+    st.caption("These suggestions revisit your own history. Recommendations for new music are not available yet.")
+
+    with st.container(key="discover_playback"):
+        st.subheader("Playback behavior")
+        known_skip = int(df.skipped.notna().sum())
+        known_shuffle = int(df.shuffle.notna().sum())
+        with st.container(key="discover_playback_stats"):
+            a, b = st.columns(2)
+            a.metric("Skip rate", pct(summary["skip_rate"]))
+            b.metric("Shuffle rate", pct(summary["shuffle_rate"]))
+        st.caption(f"Known flags: skip {known_skip:,}/{len(df):,} events · shuffle {known_shuffle:,}/{len(df):,}. Missing flags are excluded from rates.")
+        with st.container(key="discover_playback_charts"):
+            a, b = st.columns(2, gap="medium")
+            with a:
+                st.markdown("**Playback platform**")
+                platforms = df.loc[df.platform.ne("")].groupby("platform").minutes.sum().rename("minutes").reset_index()
+                if platforms.empty:
+                    st.info("Platform details aren't available in this history format.")
+                else:
+                    rank_chart(platforms, "platform", "platforms", n=8, color=MUTED, compact_labels=True,
+                               height=max(190, 32 * min(8, len(platforms)) + 80))
+            with b:
+                st.markdown("**Why events ended**")
+                reasons = df.loc[df.end_reason.ne("")].groupby("end_reason").size().rename("events").reset_index()
+                if reasons.empty:
+                    st.info("End-reason details aren't available in this history format.")
+                else:
+                    reasons["reason"] = reasons.end_reason.map(end_reason_label)
+                    rank_chart(reasons, "reason", "end_reasons", n=8, metric="events", color=MUTED,
+                               compact_labels=True, height=max(190, 32 * min(8, len(reasons)) + 80))
+
+    with st.expander("How these insights are calculated"):
+        st.markdown("**Listening style:** requires at least 30 selected listening events across 7 active days. "
+                    "The Loyal Listener: 75% or more of events on repeated tracks; The Variety Seeker: 35% or less; "
+                    "The Mix Maker: between those thresholds. These are descriptive project rules, not validated categories.")
+        st.markdown("**First-observed artists:** artists whose earliest eligible history event falls in the selected date range "
+                    "and who have at least one event matching the current filters. This is not a true first-ever listen.")
+        st.markdown("**Events on repeat tracks:** percentage of selected events belonging to tracks that occur more than once "
+                    "in the selected period, including their first event.")
+        st.markdown("**Time with top 5 artists:** fraction of selected listening minutes attributable to the five leading artists.")
+        st.markdown(f"**Effective artist count: {summary['effective_artists']:.1f}.** The exponential of Shannon entropy of artist "
+                    "listening-time shares; 1 means all time goes to one artist, and larger values indicate more balanced listening.")
+        st.markdown("**Rediscover favorites:** compares two adjacent 30-day periods fully inside the selected dates. "
+                    "Each needs at least three active listening days. Earlier top-five artists need at least 10 minutes, 3 events "
+                    "across 2 days, and at least a 25% time decrease to qualify. Lower listening time does not establish a change in taste.")
+        st.markdown("**Playback behavior:** skip, shuffle, platform and end reason depend on the fields in your history. "
+                    "Unknown flag values are excluded; charts show up to eight categories with recorded values. "
+                    "No mood, genre, global popularity, or official Wrapped score is inferred.")
 
 else:
     st.header("Data quality & export")

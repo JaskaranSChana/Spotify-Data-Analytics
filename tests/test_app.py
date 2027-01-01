@@ -191,6 +191,73 @@ class AppTests(unittest.TestCase):
         self.assertNotIn(title, favorites)
         self.assertEqual({m.label: m.value for m in at.metric}["Unique tracks"], "2")
 
+    def test_discover_demo_uses_real_metrics_and_history_suggestions(self):
+        at = self.start()
+        at.button(key="welcome_demo").click().run()
+        at.radio(key="navigation").set_value("Discover").run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertIn("The Loyal Listener", [h.value for h in at.subheader])
+        self.assertEqual({m.label: m.value for m in at.metric}, {
+            "Events on repeat tracks": "90.6%", "First-observed artists": "18",
+            "Time with top 5 artists": "52.9%", "Skip rate": "15.2%", "Shuffle rate": "60.0%",
+        })
+        recent = self.ranking_html(at, "Recent discoveries")
+        self.assertIn("Sable Meridian", recent)
+        self.assertIn("First seen Dec 05, 2026", recent)
+        self.assertEqual(recent.count('class="discovery-row"'), 5)
+        favorites = self.ranking_html(at, "Rediscover favorites")
+        self.assertIn("Harbor Theory", favorites)
+        self.assertIn("49% less", favorites)
+        self.assertIn("Cedar Echo", favorites)
+        self.assertIn("Parallel Color", favorites)
+        self.assertTrue(any("Effective artist count: 13.5" in m.value for m in at.markdown))
+        charts = {c.proto.id.rsplit("-", 1)[-1]: json.loads(c.proto.spec)
+                  for c in at.get("plotly_chart")}
+        self.assertEqual(set(charts), {"discovery", "platforms", "end_reasons"})
+        self.assertEqual(charts["discovery"]["layout"]["height"], 250)
+        self.assertIn("Track completed", charts["end_reasons"]["data"][0]["y"])
+        self.assertIn("Next button", charts["end_reasons"]["data"][0]["y"])
+        self.assertNotIn("trackdone", charts["end_reasons"]["data"][0]["y"])
+
+    def test_discover_sparse_basic_history_and_filter_states(self):
+        from datetime import date
+        from html import escape
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        at.checkbox(key="consent_1").check().run()
+        artist = "<b>Long & " + "artist" * 30 + "</b>"
+        rows = [
+            {"endTime": "2026-06-01 12:00", "msPlayed": 120000, "artistName": artist, "trackName": "Track"},
+            {"endTime": "2026-06-02 12:00", "msPlayed": 120000, "artistName": artist, "trackName": "Track"},
+            {"endTime": "2026-06-02 12:01", "msPlayed": 120000, "artistName": "New", "trackName": "Song"},
+        ]
+        at.get("file_uploader")[0].upload("basic.json", json.dumps(rows).encode(), "application/json").run()
+        at.button(key="analyze_1").click().run()
+        at.radio(key="navigation").set_value("Discover").run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertIn("Not enough history yet", [h.value for h in at.subheader])
+        values = {m.label: m.value for m in at.metric}
+        self.assertEqual(values["First-observed artists"], "2")
+        self.assertEqual(values["Skip rate"], "N/A")
+        self.assertEqual(values["Shuffle rate"], "N/A")
+        self.assertTrue(any("at least 60 calendar days" in i.value for i in at.info))
+        self.assertTrue(any("Platform details aren't available" in i.value for i in at.info))
+        self.assertTrue(any("End-reason details aren't available" in i.value for i in at.info))
+        self.assertEqual(len(at.get("plotly_chart")), 1)
+        recent = self.ranking_html(at, "Recent discoveries")
+        self.assertIn(escape(artist), recent)
+        self.assertNotIn(artist, recent)
+        next(d for d in at.date_input if d.label == "Date range").set_value((date(2026, 6, 2), date(2026, 6, 2))).run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual({m.label: m.value for m in at.metric}["First-observed artists"], "1")
+        recent = self.ranking_html(at, "Recent discoveries")
+        self.assertIn("New", recent)
+        self.assertNotIn(escape(artist), recent)
+        next(m for m in at.multiselect if m.label == "Artists (optional)").set_value([artist]).run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual({m.label: m.value for m in at.metric}["First-observed artists"], "0")
+        self.assertTrue(any("No artists first appeared" in i.value for i in at.info))
+
     def test_empty_filtered_import_and_recovery(self):
         at = self.start()
         at.button(key="welcome_import").click().run()
