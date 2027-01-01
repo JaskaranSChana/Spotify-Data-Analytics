@@ -32,11 +32,13 @@ def kpis(items):
                 st.metric(label, value)
 
 
-def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10):
+def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_labels=False):
     top = table.nlargest(n, metric).copy()
     metric_label = "Listening minutes" if metric == "minutes" else "Listening events"
     # Explicit category order avoids ambiguity when rows have tied values.
     top["display"] = top[label].astype(str)
+    if compact_labels:
+        top["display"] = top["display"].map(lambda name: name if len(name) <= 38 else name[:35] + "…")
     # Add a suffix only when different track identifiers produce the same label.
     duplicate = top.display.duplicated(keep=False)
     if duplicate.any():
@@ -44,7 +46,8 @@ def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10):
     fig = px.bar(top, x=metric, y="display", orientation="h",
                  color_discrete_sequence=[color], labels={metric: metric_label, "display": ""})
     fig.update_yaxes(categoryorder="array", categoryarray=top.display.tolist(), autorange="reversed", showgrid=False)
-    fig.update_traces(hovertemplate="%{y}<br>%{x:,.1f}<extra></extra>")
+    fig.update_traces(customdata=top[label].astype(str).tolist(),
+                      hovertemplate="%{customdata}<br>%{x:,.1f}<extra></extra>")
     chart(fig, key, height=max(290, 38 * len(top) + 84))
 
 
@@ -62,40 +65,190 @@ def safe_csv(table):
     return sanitized.to_csv(index=False).encode("utf-8")
 
 
-# The landing page uses Streamlit's native widgets: no new dependencies, no JS.
-# CSS is limited to spacing, readable labels and the navigation highlight.
+# Visual presentation only. Native Streamlit widgets retain their Python
+# state, keyboard interaction and accessibility semantics.
 st.markdown("""
 <style>
 [data-testid="stMainBlockContainer"] {
-    max-width: 1120px;
+    max-width: 1280px;
     padding-top: 32px;
     padding-bottom: 48px;
+    padding-inline: 32px;
 }
-[data-testid="stSidebar"] [role="radiogroup"] { gap: 8px; }
-.st-key-navigation [role="radiogroup"] label {
+[data-testid="stSidebarUserContent"] h2 {
+    font-size: 24px;
+    padding-top: 0;
+    padding-bottom: 8px;
+}
+[data-testid="stSidebarUserContent"] hr { margin-block: 8px; }
+.st-key-navigation [data-testid="stRadioGroup"] {
+    gap: 8px;
+    align-items: stretch;
+}
+.st-key-navigation [data-testid="stRadioGroup"] > * {
+    width: 100%;
+    min-width: 0;
+}
+.st-key-navigation [data-testid="stRadioOption"] {
+    display: flex;
+    align-items: center;
     min-height: 44px;
     width: 100%;
-    padding: 8px;
+    padding: 8px 16px;
     border-radius: 8px;
     box-sizing: border-box;
+    color: #D6D6D6;
+    cursor: pointer;
 }
-.st-key-navigation [role="radiogroup"] label:has(input:checked) {
+.st-key-navigation [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p {
+    font-size: 16px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    color: inherit;
+}
+.st-key-navigation [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] {
+    color: inherit;
+}
+/* Hide only the decorative indicator next to the markdown label.
+    The underlying radio input stays in the DOM and accessible. */
+.st-key-navigation [data-testid="stRadioOption"] > div:has(> [data-testid="stMarkdownContainer"]) > div:first-child:not([data-testid="stMarkdownContainer"]) {
+    display: none;
+}
+.st-key-navigation [data-testid="stRadioOption"]:hover {
+    background: #292929;
+}
+.st-key-navigation [data-testid="stRadioOption"]:has(input:checked),
+.st-key-navigation [data-testid="stRadioOption"][data-selected],
+.st-key-navigation [data-testid="stRadioGroup"] > [data-selected] [data-testid="stRadioOption"],
+.st-key-navigation [data-testid="stRadioGroup"] > *:has(input:checked) [data-testid="stRadioOption"] {
     background: #303030;
+    color: #36C98F;
+    box-shadow: inset 3px 0 #36C98F;
 }
-.st-key-navigation [role="radiogroup"] label:focus-within {
+.st-key-navigation [data-testid="stRadioOption"]:has(input:focus-visible),
+.st-key-navigation [data-testid="stRadioOption"][data-focus-visible],
+.st-key-navigation [data-testid="stRadioGroup"] > *:has(input:focus-visible) [data-testid="stRadioOption"] {
     outline: 2px solid #36C98F;
     outline-offset: 2px;
 }
-.stButton button, .stDownloadButton button { min-height: 44px; border-radius: 8px; }
-.st-key-welcome_panel [data-testid="stVerticalBlock"] { gap: 16px; }
+.stButton button, .stDownloadButton button, .st-key-trend_scale button {
+    min-height: 44px;
+    border-radius: 8px;
+}
+.stButton button[data-testid="stBaseButton-primary"]:not(:disabled) {
+    background: #36C98F;
+    border-color: #36C98F;
+    color: #121212;
+}
+.stButton button[data-testid="stBaseButton-primary"]:not(:disabled):hover {
+    background: #2AB77F;
+    border-color: #2AB77F;
+    color: #121212;
+}
+.stButton button:focus-visible, .stDownloadButton button:focus-visible,
+.st-key-trend_scale button:focus-visible {
+    outline: 2px solid #F5F5F5;
+    outline-offset: 2px;
+}
+.st-key-overview_header h1 {
+    font-size: 36px;
+    line-height: 1.15;
+    padding: 0;
+}
+.st-key-overview_header [data-testid="stButton"] { max-width: 100%; }
+.st-key-overview_stats { container-type: inline-size; }
+.st-key-overview_stats [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+}
+.st-key-overview_stats [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+}
+.st-key-overview_stats [data-testid="stMetric"] {
+    min-width: 0;
+    padding: 16px;
+    background: #202020;
+    border-radius: 8px;
+}
+.st-key-overview_stats [data-testid="stMetricLabel"] p,
+.st-key-overview_insights [data-testid="stMetricLabel"] p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 16px;
+}
+.st-key-overview_stats [data-testid="stMetricValue"],
+.st-key-overview_insights [data-testid="stMetricValue"] {
+    font-size: 32px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.st-key-overview_trend,
+.st-key-overview_insights,
+.st-key-overview_artists_panel,
+.st-key-overview_tracks_panel,
+.st-key-overview_comparison,
+.st-key-welcome_panel {
+    background: #202020;
+    border-radius: 8px;
+    padding: 24px;
+    box-sizing: border-box;
+    min-width: 0;
+}
+.st-key-overview_trend h3,
+.st-key-overview_insights h3,
+.st-key-overview_artists_panel h3,
+.st-key-overview_tracks_panel h3,
+.st-key-overview_comparison h3,
+.st-key-welcome_panel h3 {
+    padding-block: 0 8px;
+    font-size: 24px;
+}
+.st-key-overview_insights [data-testid="stHorizontalBlock"] {
+    align-items: stretch;
+    margin-bottom: 8px;
+}
 [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
+@container (max-width: 720px) {
+    .st-key-overview_stats [data-testid="stHorizontalBlock"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@container (max-width: 320px) {
+    .st-key-overview_stats [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+@media (min-width: 901px) {
+    [data-testid="stSidebar"][data-collapsed="false"] {
+        width: 248px !important;
+        min-width: 248px !important;
+        max-width: 248px !important;
+    }
+    [data-testid="stSidebarResizeHandle"] { display: none; }
+}
 @media (max-width: 640px) {
     [data-testid="stMainBlockContainer"] { padding: 24px 16px 32px; }
+    .st-key-overview_header h1 { font-size: 32px; }
+    .st-key-overview_stats [data-testid="stMetric"] { padding: 8px; }
+    .st-key-overview_stats [data-testid="stMetricValue"] { font-size: 24px; }
+    .st-key-overview_trend, .st-key-overview_insights,
+    .st-key-overview_artists_panel, .st-key-overview_tracks_panel,
+    .st-key-overview_comparison, .st-key-welcome_panel { padding: 16px; }
 }
 </style>
 """, unsafe_allow_html=True)
 
 PAGES = ["Overview", "Listening activity", "Artists & tracks", "Discover", "Data & account"]
+PAGE_ICONS = {
+    "Overview": "dashboard",
+    "Listening activity": "monitoring",
+    "Artists & tracks": "music_note",
+    "Discover": "explore",
+    "Data & account": "settings",
+}
 st.session_state.setdefault("source_mode", "welcome")
 st.session_state.setdefault("data_revision", 0)
 
@@ -111,20 +264,21 @@ def choose_source(mode, go_overview=True):
 
 
 # Navigation remains visible before and after loading a history.
-st.sidebar.title("Soundprint")
-st.sidebar.caption("Music listening analytics")
-st.sidebar.divider()
-section = st.sidebar.radio("Dashboard", PAGES, key="navigation", label_visibility="collapsed")
+st.sidebar.header("Soundprint", anchor=False, icon=":material/graphic_eq:")
+section = st.sidebar.radio(
+    "Dashboard", PAGES, key="navigation", label_visibility="collapsed", width="stretch",
+    format_func=lambda page: f":material/{PAGE_ICONS[page]}: {page}",
+)
 source = st.session_state["source_mode"]
 revision = st.session_state["data_revision"]
 loaded = source == "demo" or (source == "import" and "imported_history" in st.session_state)
 st.sidebar.divider()
 if source == "demo":
-    st.sidebar.caption("Data source: fictional demo")
+    st.sidebar.caption("Fictional demo data")
 elif loaded:
-    st.sidebar.caption("Data source: imported history")
+    st.sidebar.caption("Imported history")
 else:
-    st.sidebar.caption("No listening history loaded")
+    st.sidebar.caption("No history loaded")
 st.sidebar.caption("Independent project · Not affiliated with Spotify")
 
 
@@ -168,11 +322,20 @@ def render_import():
         st.rerun()
 
 
-st.title(section)
+if loaded and section == "Overview":
+    with st.container(horizontal=True, horizontal_alignment="distribute",
+                      vertical_alignment="center", gap="small", key="overview_header"):
+        st.title("Overview", width="content")
+        if source == "demo":
+            st.button("Import listening history", type="primary", icon=":material/upload:",
+                      on_click=choose_source, args=("import",), key="overview_import", wrap=True)
+else:
+    st.title(section)
+
 if not loaded:
     if section == "Overview" and source == "welcome":
         st.write("Explore your listening history and understand your music taste.")
-        with st.container(border=True, key="welcome_panel"):
+        with st.container(key="welcome_panel"):
             st.subheader("Explore your listening habits")
             st.write("Try Soundprint with fictional demo data or import your own listening history.")
             welcome_actions("welcome")
@@ -242,9 +405,6 @@ if not isinstance(period, (tuple, list)) or len(period) != 2:
 start, end = period
 df = filter_history(full, start, end, selected, min_seconds)
 st.caption(f"{mode} · {start:%b %d, %Y} – {end:%b %d, %Y} · {zone.replace('_', ' ')}")
-if section == "Overview" and source == "demo":
-    st.info("You're viewing fictional listening data. Use Import listening history to explore a compatible export.")
-    st.button("Import listening history", on_click=choose_source, args=("import",), key="overview_import")
 if df.empty:
     st.warning("No events match your filters. Widen the date range, reduce the minimum duration, or clear the artist filter.")
     st.stop()
@@ -255,14 +415,23 @@ tracks = track_summary(df)
 daily = daily_trend(df, start, end)
 
 if section == "Overview":
-    st.header("Listening overview")
-    kpis([("Listening hours", f"{summary['hours']:,.1f}"), ("Listening events", f"{summary['events']:,}"),
-          ("Unique artists", f"{summary['artists']:,}"), ("Unique tracks", f"{summary['tracks']:,}")])
-    kpis([("Active days", f"{summary['active_days']:,}"), ("Longest active streak", f"{summary['streak']} days"),
-          ("Events on repeat tracks", f"{summary['repeat_share']:.1f}%")])
-    with st.container(border=True):
-        st.subheader("Listening over time")
-        aggregation = st.radio("Time scale", ["Daily", "Monthly"], horizontal=True, key="trend_scale")
+    # Four primary numbers remain above the first chart; secondary metrics
+    # are grouped into Listening insights rather than another row of cards.
+    with st.container(key="overview_stats"):
+        items = [("Listening hours", f"{summary['hours']:,.1f}"),
+                 ("Listening events", f"{summary['events']:,}"),
+                 ("Unique artists", f"{summary['artists']:,}"),
+                 ("Unique tracks", f"{summary['tracks']:,}")]
+        for col, (label, value) in zip(st.columns(4), items):
+            col.metric(label, value)
+
+    with st.container(key="overview_trend"):
+        with st.container(horizontal=True, horizontal_alignment="distribute",
+                          vertical_alignment="center", gap="small"):
+            st.subheader("Listening over time", width="content")
+            aggregation = st.segmented_control("Time scale", ["Daily", "Monthly"], default="Daily",
+                                               required=True, label_visibility="collapsed",
+                                               key="trend_scale", width="content")
         if aggregation == "Daily":
             fig = go.Figure()
             fig.add_trace(go.Scatter(x=daily.date, y=daily.minutes, name="Daily minutes", mode="lines",
@@ -272,9 +441,37 @@ if section == "Overview":
             fig.update_yaxes(title="Minutes")
         else:
             monthly = daily.groupby(pd.Grouper(key="date", freq="MS")).minutes.sum().reset_index()
-            fig = px.bar(monthly, x="date", y="minutes", color_discrete_sequence=[ACCENT], labels={"date": "Month", "minutes": "Minutes"})
-        chart(fig, "overview_time", height=365)
-    with st.container(border=True):
+            fig = px.bar(monthly, x="date", y="minutes", color_discrete_sequence=[ACCENT],
+                         labels={"date": "Month", "minutes": "Minutes"})
+        chart(fig, "overview_time", height=310)
+
+    with st.container(key="overview_insights"):
+        st.subheader("Listening insights")
+        for col, (label, value) in zip(st.columns(3), [
+            ("Active days", f"{summary['active_days']:,}"),
+            ("Longest active streak", f"{summary['streak']} days"),
+            ("Events on repeat tracks", f"{summary['repeat_share']:.1f}%"),
+        ]):
+            col.metric(label, value)
+        st.markdown("**What stands out**")
+        top = artists.iloc[0]
+        busiest = daily.loc[daily.minutes.idxmax()]
+        st.write(f"Top artist: {top.artist} — {top.minutes/60:.1f} listening hours ({top.share_pct:.1f}% of selected listening time).")
+        st.write(f"Peak listening day: {busiest.date:%B %d, %Y} — {busiest.minutes:.0f} minutes.")
+        st.write(f"The five most-listened-to artists account for {summary['top5_share']:.1f}% of listening time.")
+        st.caption("Listening events count recorded plays with positive duration, after your filters. They are not Spotify's official stream-count metric.")
+
+    a, b = st.columns(2, gap="medium")
+    with a:
+        with st.container(key="overview_artists_panel"):
+            st.subheader("Top artists")
+            rank_chart(artists, "artist", "overview_artists", n=8, compact_labels=True)
+    with b:
+        with st.container(key="overview_tracks_panel"):
+            st.subheader("Top tracks")
+            rank_chart(tracks, "label", "overview_tracks", color=MUTED, n=8, compact_labels=True)
+
+    with st.container(key="overview_comparison"):
         st.subheader("Compare recent periods")
         days = st.select_slider("Days per period", options=[7, 14, 30, 60], value=30)
         if (pd.Timestamp(end) - pd.Timestamp(start)).days + 1 >= 2 * days:
@@ -289,23 +486,7 @@ if section == "Overview":
             st.caption(f"Previous: {prior.start:%b %d}–{prior.end:%b %d, %Y}; recent: {recent.start:%b %d}–{recent.end:%b %d, %Y}. Equal calendar windows using the same filters. If the previous value is zero, percentage change is not shown.")
         else:
             st.info("Choose a wider date range to compare two equal periods.")
-    a, b = st.columns(2)
-    with a:
-        with st.container(border=True):
-            st.subheader("Top artists")
-            rank_chart(artists, "artist", "overview_artists", n=8)
-    with b:
-        with st.container(border=True):
-            st.subheader("Top tracks")
-            rank_chart(tracks, "label", "overview_tracks", color=MUTED, n=8)
-    with st.container(border=True):
-        st.subheader("What stands out")
-        top = artists.iloc[0]
-        busiest = daily.loc[daily.minutes.idxmax()]
-        st.write(f"Top artist: {top.artist} — {top.minutes/60:.1f} listening hours ({top.share_pct:.1f}% of selected listening time).")
-        st.write(f"Peak listening day: {busiest.date:%B %d, %Y} — {busiest.minutes:.0f} minutes.")
-        st.write(f"The five most-listened-to artists account for {summary['top5_share']:.1f}% of listening time.")
-        st.caption("Listening events count recorded plays with positive duration, after your filters. They are not Spotify's official stream-count metric.")
+
     with st.expander("View listening records"):
         records = df[["artist", "track", "local_time", "minutes"]].copy()
         records = records.rename(columns={"artist": "Artist", "track": "Track", "local_time": "Event end", "minutes": "Minutes"})

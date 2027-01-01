@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -24,6 +25,48 @@ class AppTests(unittest.TestCase):
             at.radio(key="navigation").set_value(section).run()
             self.assertFalse(at.exception, f"{section}: {at.exception}")
             self.assertEqual(at.title[0].value, section)
+
+    def test_polished_overview_preserves_metrics_and_charts(self):
+        at = self.start()
+        at.button(key="welcome_demo").click().run()
+        self.assertEqual([t.value for t in at.title], ["Overview"])
+        self.assertNotIn("Listening overview", [h.value for h in at.header])
+        self.assertTrue(any("Fictional demo" in c.value for c in at.caption))
+        self.assertFalse(any("fictional listening data" in i.value.lower() for i in at.info))
+        self.assertEqual(at.button(key="overview_import").proto.type, "primary")
+        self.assertEqual([m.label for m in at.metric[:4]],
+                         ["Listening hours", "Listening events", "Unique artists", "Unique tracks"])
+        for label in ["Active days", "Longest active streak", "Events on repeat tracks"]:
+            self.assertIn(label, [m.label for m in at.metric])
+        self.assertIn("Listening insights", [h.value for h in at.subheader])
+        charts = at.get("plotly_chart")
+        trend = next(c for c in charts if c.proto.id.endswith("-overview_time"))
+        self.assertEqual(json.loads(trend.proto.spec)["data"][0]["type"], "scatter")
+        at.get("button_group")[0].set_value("Monthly").run()
+        self.assertFalse(at.exception, str(at.exception))
+        trend = next(c for c in at.get("plotly_chart") if c.proto.id.endswith("-overview_time"))
+        self.assertEqual(json.loads(trend.proto.spec)["data"][0]["type"], "bar")
+        self.assertEqual(len(at.get("plotly_chart")), 3)
+        at.button(key="overview_import").click().run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual(at.session_state["source_mode"], "import")
+        self.assertEqual(len(at.metric), 0)
+
+    def test_empty_filtered_import_and_recovery(self):
+        at = self.start()
+        at.button(key="welcome_import").click().run()
+        at.checkbox(key="consent_1").check().run()
+        fixture = (ROOT / "examples" / "demo_history.json").read_bytes()
+        at.get("file_uploader")[0].upload("demo_history.json", fixture, "application/json").run()
+        at.button(key="analyze_1").click().run()
+        next(m for m in at.multiselect if m.label == "Artists (optional)").set_value(["Harbor Theory"]).run()
+        next(s for s in at.select_slider if s.label == "Minimum listening duration").set_value(120).run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertTrue(any("No events match your filters" in w.value for w in at.warning))
+        self.assertEqual(len(at.metric), 0)
+        next(s for s in at.select_slider if s.label == "Minimum listening duration").set_value(0).run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "1")
 
     def test_empty_page_and_clear_demo(self):
         at = self.start()
