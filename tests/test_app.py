@@ -574,6 +574,118 @@ class AppTests(unittest.TestCase):
             self.assertTrue(at.button(key="lb_connect").disabled)
             self.assertEqual(fetch.call_count, 3)
 
+    def test_overview_source_switch_preserves_import_and_public_snapshot(self):
+        from datetime import datetime, timezone
+        import listenbrainz_history as lb
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        timestamp = int(now.timestamp())
+        snapshot = lb.Snapshot("Sample profile", (
+            lb.Listen(timestamp, "Artist A", "<script>Song</script>"),
+            lb.Listen(timestamp, "Artist A", "<script>Song</script>"),
+            lb.Listen(timestamp - 86400, "Artist B", "Other song"),
+        ), 3, 0, now)
+        with patch.object(lb, "fetch_recent", return_value=snapshot) as fetch:
+            at = self.start()
+            at.button(key="welcome_import").click().run()
+            at.checkbox(key="consent_1").check().run()
+            fixture = (ROOT / "examples" / "demo_history.json").read_bytes()
+            at.get("file_uploader")[0].upload("demo_history.json", fixture, "application/json").run()
+            at.button(key="analyze_1").click().run()
+            at.button(key="confirm_import_1").click().run()
+            self.assertEqual(at.radio(key="overview_source_choice").value, "Imported history")
+            self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "4")
+            at.radio(key="overview_source_choice").set_value("ListenBrainz").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("imported_history", at.session_state)
+            self.assertTrue(at.button(key="overview_lb_setup"))
+            self.assertFalse(at.metric)
+            fetch.assert_not_called()
+            at.button(key="overview_lb_setup").click().run()
+            self.assertEqual(at.title[0].value, "Data & account")
+            at.text_input(key="lb_username").set_value("Sample profile").run()
+            at.checkbox(key="lb_consent").check().run()
+            at.button(key="lb_connect").click().run()
+            fetch.assert_called_once_with("Sample profile")
+            at.radio(key="navigation").set_value("Overview").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertEqual(at.radio(key="overview_source_choice").value, "ListenBrainz")
+            self.assertEqual({m.label: m.value for m in at.metric}, {
+                "Recorded listens": "3", "Unique artist names": "2",
+                "Unique tracks": "2", "Active days (UTC)": "2",
+            })
+            self.assertFalse(at.date_input)
+            self.assertIn("2 listens", self.ranking_html(at, "ListenBrainz Overview artists"))
+            tracks = self.ranking_html(at, "ListenBrainz Overview tracks")
+            self.assertIn("&lt;script&gt;Song&lt;/script&gt;", tracks)
+            self.assertNotIn("<script>Song</script>", tracks)
+            for key in ("lb_overview_time", "lb_overview_weekday"):
+                figure = next(c for c in at.get("plotly_chart") if c.proto.id.endswith("-" + key))
+                spec = json.loads(figure.proto.spec)
+                self.assertEqual(spec["layout"]["yaxis"]["title"]["text"], "Recorded listens")
+                self.assertEqual(sum(spec["data"][0]["y"]), 3)
+            at.get("button_group")[0].set_value("Monthly").run()
+            self.assertFalse(at.exception, str(at.exception))
+            trend = next(c for c in at.get("plotly_chart") if c.proto.id.endswith("-lb_overview_time"))
+            self.assertEqual(json.loads(trend.proto.spec)["data"][0]["y"], [3])
+            at.radio(key="overview_source_choice").set_value("Demo").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "4,756")
+            self.assertIn("imported_history", at.session_state)
+            self.assertEqual(at.session_state["lb_snapshot"], snapshot)
+            at.radio(key="navigation").set_value("Data & account").run()
+            self.assertTrue(at.button(key="account_resume_import"))
+            at.button(key="account_import").click().run()
+            self.assertTrue(at.button(key="confirm_replace_data"))
+            self.assertIn("imported_history", at.session_state)
+            at.button(key="cancel_replace_data").click().run()
+            at.radio(key="navigation").set_value("Overview").run()
+            at.radio(key="overview_source_choice").set_value("Imported history").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "4")
+            at.radio(key="overview_source_choice").set_value("ListenBrainz").run()
+            at.radio(key="navigation").set_value("Artists & tracks").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("Listening hours", [m.label for m in at.metric])
+            at.radio(key="navigation").set_value("Overview").run()
+            self.assertEqual({m.label: m.value for m in at.metric}["Recorded listens"], "3")
+            fetch.assert_called_once_with("Sample profile")
+            at.button(key="overview_lb_manage").click().run()
+            at.button(key="lb_disconnect").click().run()
+            at.radio(key="navigation").set_value("Overview").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertFalse(at.metric)
+            self.assertTrue(at.button(key="overview_lb_setup"))
+            at.radio(key="overview_source_choice").set_value("Imported history").run()
+            self.assertEqual({m.label: m.value for m in at.metric}["Listening events"], "4")
+
+    def test_listenbrainz_overview_empty_and_failed_refresh(self):
+        from datetime import datetime, timezone
+        import listenbrainz_history as lb
+        snapshot = lb.Snapshot("Empty profile", (), 0, 0, datetime.now(timezone.utc))
+        with patch.object(lb, "fetch_recent", side_effect=[
+            snapshot, rec.RecommendationError("Temporary failure.")
+        ]) as fetch:
+            at = self.start()
+            at.radio(key="overview_source_choice").set_value("ListenBrainz").run()
+            at.button(key="overview_lb_setup").click().run()
+            at.text_input(key="lb_username").set_value("Empty profile").run()
+            at.checkbox(key="lb_consent").check().run()
+            at.button(key="lb_connect").click().run()
+            at.button(key="lb_refresh").click().run()
+            at.radio(key="navigation").set_value("Overview").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertTrue(any("no recent listens" in i.value for i in at.info))
+            self.assertTrue(any("Refresh failed" in w.value for w in at.warning))
+            self.assertFalse(at.metric)
+            self.assertFalse(at.get("plotly_chart"))
+            at.button(key="overview_lb_manage").click().run()
+            at.button(key="clear_data").click().run()
+            at.button(key="confirm_clear_data").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertEqual(at.radio(key="overview_source_choice").value, None)
+            self.assertNotIn("lb_snapshot", at.session_state)
+            self.assertEqual(fetch.call_count, 2)
+
     def test_listenbrainz_empty_snapshot_can_be_cleared_without_import(self):
         from datetime import datetime, timezone
         import listenbrainz_history as lb
