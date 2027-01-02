@@ -1,7 +1,8 @@
 """Public artist and track discovery; independent of imported listening history.
 
-MusicBrainz supplies artist identities and recording metadata. ListenBrainz Radio supplies candidates
-based on a single, explicitly selected artist. No accounts, audio, or listening
+MusicBrainz supplies artist identities. ListenBrainz Radio supplies candidates
+based on a single, explicitly selected artist. Recording details come from
+ListenBrainz's bulk metadata API, with MusicBrainz as a fallback. No accounts, audio, or listening
 history are sent or retrieved by this module.
 """
 from collections import OrderedDict
@@ -116,11 +117,27 @@ def _retry_after(headers):
             return 0.0
 
 
-def _json_request(url, service, max_bytes=MAX_RESPONSE_BYTES):
+def _listenbrainz_reset_wait(headers, rate_limited=False):
+    """Respect ListenBrainz's advertised remaining quota and reset time."""
+    if not headers:
+        return 0.0
+    try:
+        if not rate_limited and int(headers.get("X-RateLimit-Remaining", "1")) > 0:
+            return 0.0
+        relative = headers.get("X-RateLimit-Reset-In")
+        if relative is not None:
+            return float(max(0, int(relative)))
+        absolute = headers.get("X-RateLimit-Reset")
+        return max(0.0, int(absolute) - time.time()) if absolute is not None else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _json_request(url, service, max_bytes=MAX_RESPONSE_BYTES, max_attempts=_MAX_ATTEMPTS):
     """Bound retries, serialize requests, and respect a shared provider cooldown."""
     global _LAST_REQUEST
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    for attempt in range(_MAX_ATTEMPTS):
+    for attempt in range(max_attempts):
         retry_delay = 2.0 ** (attempt + 1)
         with _REQUEST_LOCK:
             # MusicBrainz limits traffic by source IP; this protects this process.
@@ -135,6 +152,8 @@ def _json_request(url, service, max_bytes=MAX_RESPONSE_BYTES):
             try:
                 with urlopen(request, timeout=8) as response:
                     raw = response.read(max_bytes + 1)
+                    quota_wait = (_listenbrainz_reset_wait(getattr(response, "headers", None))
+                                  if service == "ListenBrainz" else 0.0)
             except HTTPError as exc:
                 transient = exc.code in (429, 500, 502, 503, 504)
                 message = (f"{service} is busy or rate-limited. Wait a moment and try again."
@@ -143,6 +162,8 @@ def _json_request(url, service, max_bytes=MAX_RESPONSE_BYTES):
                 if not transient:
                     raise RecommendationError(message) from None
                 retry_delay = max(retry_delay, _retry_after(exc.headers))
+                if service == "ListenBrainz":
+                    retry_delay = max(retry_delay, _listenbrainz_reset_wait(exc.headers, exc.code == 429))
                 # Share throttling cooldown across browser sessions in this process,
                 # including the final failed attempt. Never retry before Retry-After.
                 _RETRY_NOT_BEFORE[service] = time.monotonic() + retry_delay
@@ -150,9 +171,12 @@ def _json_request(url, service, max_bytes=MAX_RESPONSE_BYTES):
                 message = f"Could not reach {service}. Check your connection or try again later."
                 _RETRY_NOT_BEFORE[service] = time.monotonic() + retry_delay
             else:
-                _RETRY_NOT_BEFORE.pop(service, None)
+                if quota_wait:
+                    _RETRY_NOT_BEFORE[service] = time.monotonic() + quota_wait
+                else:
+                    _RETRY_NOT_BEFORE.pop(service, None)
                 break
-        if attempt == _MAX_ATTEMPTS - 1 or retry_delay > _MAX_RETRY_WAIT:
+        if attempt == max_attempts - 1 or retry_delay > _MAX_RETRY_WAIT:
             raise RecommendationError(message)
         # The next iteration waits under the request lock, not here, so concurrent
         # requests cannot bypass the provider cooldown.
@@ -278,8 +302,35 @@ def _artist_credit(row):
     return _text("".join(parts))
 
 
+def _listenbrainz_recording_details(recording_ids):
+    """Resolve exact recording IDs via ListenBrainz's public batch metadata API."""
+    valid = list(dict.fromkeys(mbid for value in recording_ids if (mbid := _mbid(value))))[:MAX_TRACKS]
+    if not valid:
+        return {}
+    url = "https://api.listenbrainz.org/1/metadata/recording/?" + urlencode({
+        "recording_mbids": ",".join(valid),
+        "inc": "artist",
+    })
+    # Normal path needs one compact batch call. Allow one transient retry here
+    # before the independent MusicBrainz fallback; honor provider cooldowns.
+    data = _json_request(url, "ListenBrainz", max_bytes=MAX_RECORDING_RESPONSE_BYTES, max_attempts=2)
+    found = {}
+    for mbid in valid:
+        entry = data.get(mbid)
+        if not isinstance(entry, dict):
+            continue
+        recording, artist = entry.get("recording"), entry.get("artist")
+        if not isinstance(recording, dict) or not isinstance(artist, dict):
+            continue
+        title = _text(recording.get("name"))
+        credit = _text(artist.get("name"))
+        if title and credit:
+            found[mbid] = Track(mbid, title, credit)
+    return found
+
+
 def _recording_details(recording_ids):
-    """Resolve a bounded batch of exact IDs; return validated public metadata by ID."""
+    """MusicBrainz fallback: resolve a bounded batch of exact IDs."""
     valid = list(dict.fromkeys(mbid for value in recording_ids if (mbid := _mbid(value))))[:MAX_TRACKS]
     if not valid:
         return {}
@@ -347,18 +398,25 @@ def retry_tracks(recording_ids, previous_tracks=()):
     found = _cached_tracks(valid)
     previous_ids = {track.mbid for track in previous_tracks}
     missing = [mbid for mbid in valid if mbid not in found and mbid not in previous_ids]
-    error = ""
-    if missing:
+    errors = []
+    # Ask the bulk metadata endpoint first, then MusicBrainz only for unresolved IDs.
+    # A partial response is immediately cached and never discarded on fallback error.
+    for loader in (_listenbrainz_recording_details, _recording_details):
+        unresolved = [mbid for mbid in missing if mbid not in found]
+        if not unresolved:
+            break
         try:
-            fetched = _recording_details(missing)
+            fetched = loader(unresolved)
             _cache_tracks(fetched)
             found.update(fetched)
         except RecommendationError as exc:
-            error = str(exc)
+            errors.append(str(exc))
     pending = tuple(mbid for mbid in missing if mbid not in found)
     tracks = _unique_tracks([*previous_tracks, *(found[mbid] for mbid in valid if mbid in found)])
-    if error:
-        notice = f"Some song details are temporarily unavailable. {error}" if tracks else f"Song details are temporarily unavailable. {error}"
+    if pending and errors:
+        notice = ("Some song details are temporarily unavailable." if tracks else
+                  "Song details are temporarily unavailable.")
+        notice += " Try again in a moment."
     elif pending:
         notice = "Some song details are missing. Retry remaining songs." if tracks else "No song details were returned yet. Retry songs."
     elif not tracks:

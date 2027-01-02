@@ -27,6 +27,10 @@ def recording_row(mbid, title, name):
     return {"id": mbid, "title": title, "artist-credit": [{"name": name, "joinphrase": "", "artist": {"name": name}}]}
 
 
+def lb_recording(title, credit):
+    return {"recording": {"name": title}, "artist": {"name": credit}}
+
+
 class RecommendationTests(unittest.TestCase):
     def setUp(self):
         self.clock = 100.0
@@ -42,9 +46,11 @@ class RecommendationTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def response(self, payload):
+    def response(self, payload, headers=None):
         response = MagicMock()
-        response.__enter__.return_value = io.BytesIO(json.dumps(payload).encode())
+        body = io.BytesIO(json.dumps(payload).encode())
+        body.headers = headers or {}
+        response.__enter__.return_value = body
         return response
 
     def test_search_explicit_query_identity_and_deduplication(self):
@@ -96,14 +102,14 @@ class RecommendationTests(unittest.TestCase):
             recording_row(TRACK_SEED, "Seed song", "Seed"),
             record_a,
         ]}
-        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response(details)]) as fetch:
+        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response({}), self.response(details)]) as fetch:
             result = rec.discover(SEED, "Explore")
         self.assertEqual([a.name for a in result.artists], ["Alpha", "Zulu"])
         self.assertEqual([(t.title, t.artist_credit) for t in result.tracks],
                          [("Another song", "Alpha"), ("Song / title & more", "Zulu feat. Guest")])
         self.assertEqual(result.track_notice, "")
-        self.assertEqual(fetch.call_count, 2)
-        parts = urlsplit(fetch.call_args_list[1].args[0].full_url)
+        self.assertEqual(fetch.call_count, 3)
+        parts = urlsplit(fetch.call_args_list[2].args[0].full_url)
         self.assertEqual((parts.scheme, parts.netloc, parts.path), ("https", "musicbrainz.org", "/ws/2/recording/"))
         self.assertEqual(parse_qs(parts.query), {"query": [f'rid:"{TRACK_B}" OR rid:"{TRACK_A}"'], "fmt": ["json"], "limit": ["2"]})
         self.assertEqual(result.tracks[1].url, f"https://musicbrainz.org/recording/{TRACK_A}")
@@ -121,7 +127,7 @@ class RecommendationTests(unittest.TestCase):
             recording_row(TRACK_B, "same", "credit"),
             recording_row(TRACK_UNRELATED, "Unrequested", "Unrequested"),
         ]}
-        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response(details)]):
+        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response({}), self.response(details)]):
             result = rec.discover(SEED, "Similar")
         self.assertEqual(len(result.artists), 2)
         self.assertEqual(len(result.tracks), 1)
@@ -143,7 +149,7 @@ class RecommendationTests(unittest.TestCase):
         for error_response in (URLError("private info"), self.response({"unexpected": []}),
                                self.response({"recordings": [{"id": TRACK_A, "title": "Missing credits"}]})):
             with self.subTest(error_response=error_response), patch.object(
-                rec, "urlopen", side_effect=[self.response(radio)] + (
+                rec, "urlopen", side_effect=[self.response(radio), self.response({})] + (
                     [error_response] * rec._MAX_ATTEMPTS if isinstance(error_response, URLError) else [error_response]
                 )
             ):
@@ -204,7 +210,8 @@ class RecommendationTests(unittest.TestCase):
                 self.assertIn(message, str(outcome.exception))
                 self.assertNotIn("private query", str(outcome.exception))
 
-    def test_busy_then_success_retries_once_and_honors_retry_after(self):
+    @patch.object(rec, "_listenbrainz_recording_details", return_value={})
+    def test_busy_then_success_retries_once_and_honors_retry_after(self, primary):
         busy = HTTPError("https://example.org", 503, "busy", {"Retry-After": "3"}, None)
         payload = {"recordings": [recording_row(TRACK_A, "Song", "Credit")]}
         with patch.object(rec, "urlopen", side_effect=[busy, self.response(payload)]) as fetch:
@@ -215,7 +222,8 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(result.track_notice, "")
         self.assertGreaterEqual(self.clock, 103.0)
 
-    def test_long_retry_after_prevents_repeat_clicks_until_cooldown_expires(self):
+    @patch.object(rec, "_listenbrainz_recording_details", return_value={})
+    def test_long_retry_after_prevents_repeat_clicks_until_cooldown_expires(self, primary):
         busy = HTTPError("https://example.org", 429, "busy", {"Retry-After": "60"}, None)
         payload = {"recordings": [recording_row(TRACK_A, "Song", "Credit")]}
         with patch.object(rec, "urlopen", side_effect=[busy, self.response(payload)]) as fetch:
@@ -229,14 +237,16 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual(third.tracks[0].title, "Song")
 
-    def test_permanent_error_not_retried(self):
+    @patch.object(rec, "_listenbrainz_recording_details", return_value={})
+    def test_permanent_error_not_retried(self, primary):
         error = HTTPError("https://example.org", 400, "bad", {}, None)
         with patch.object(rec, "urlopen", side_effect=error) as fetch:
             result = rec.retry_tracks([TRACK_A])
         self.assertEqual(result.pending_recording_ids, (TRACK_A,))
         fetch.assert_called_once()
 
-    def test_partial_results_retry_only_missing_and_keep_success_on_error(self):
+    @patch.object(rec, "_listenbrainz_recording_details", return_value={})
+    def test_partial_results_retry_only_missing_and_keep_success_on_error(self, primary):
         first_payload = {"recordings": [recording_row(TRACK_A, "First song", "Alpha")]}
         second_payload = {"recordings": [recording_row(TRACK_B, "Second song", "Beta")]}
         unavailable = HTTPError("https://example.org", 503, "busy", {}, None)
@@ -262,7 +272,7 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(cached.tracks, complete.tracks)
 
     def test_cache_expires_and_is_bounded(self):
-        payload = {"recordings": [recording_row(TRACK_A, "Song", "Credit")]}
+        payload = {TRACK_A: lb_recording("Song", "Credit")}
         with patch.object(rec, "urlopen", side_effect=[self.response(payload), self.response(payload)]) as fetch:
             rec.retry_tracks([TRACK_A])
             rec.retry_tracks([TRACK_A])
@@ -273,6 +283,95 @@ class RecommendationTests(unittest.TestCase):
         with patch.object(rec, "_CACHE_CAPACITY", 1):
             rec._cache_tracks({TRACK_B: rec.Track(TRACK_B, "Second", "Credit")})
             self.assertEqual(list(rec._TRACK_CACHE), [TRACK_B])
+
+    def test_listenbrainz_full_batch_skips_musicbrainz(self):
+        radio = {OTHER: [artist_row(OTHER, "Zulu", TRACK_A)],
+                 THIRD: [artist_row(THIRD, "Alpha", TRACK_B)]}
+        details = {
+            TRACK_A: lb_recording("Song / title & more", "Zulu feat. Guest"),
+            TRACK_B: lb_recording("Another song", "Alpha"),
+            TRACK_UNRELATED: lb_recording("Not requested", "Unrelated"),
+        }
+        with patch.object(rec, "urlopen", side_effect=[self.response(radio), self.response(details)]) as fetch:
+            result = rec.discover(SEED, "Balanced")
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual([t.mbid for t in result.tracks], [TRACK_B, TRACK_A])
+        self.assertEqual(result.tracks[1].artist_credit, "Zulu feat. Guest")
+        self.assertEqual(result.track_notice, "")
+        self.assertEqual(result.pending_recording_ids, ())
+        url = urlsplit(fetch.call_args_list[1].args[0].full_url)
+        self.assertEqual((url.scheme, url.netloc, url.path), ("https", "api.listenbrainz.org", "/1/metadata/recording/"))
+        self.assertEqual(parse_qs(url.query), {"recording_mbids": [f"{TRACK_B},{TRACK_A}"], "inc": ["artist"]})
+
+    def test_listenbrainz_partial_fallback_only_requests_missing_ids(self):
+        primary = {TRACK_A: lb_recording("First song", "Alpha"),
+                   TRACK_B: {"recording": {"name": "Missing credit"}, "artist": None},
+                   TRACK_UNRELATED: lb_recording("Unrequested", "Other")}
+        fallback = {"recordings": [recording_row(TRACK_B, "Second song", "Beta"),
+                                    recording_row(TRACK_A, "Should not replace", "Other")]}
+        with patch.object(rec, "urlopen", side_effect=[self.response(primary), self.response(fallback)]) as fetch:
+            result = rec.retry_tracks([TRACK_A, TRACK_B, "invalid"])
+        self.assertEqual([t.title for t in result.tracks], ["First song", "Second song"])
+        self.assertEqual(result.pending_recording_ids, ())
+        query = parse_qs(urlsplit(fetch.call_args_list[1].args[0].full_url).query)
+        self.assertEqual(query, {"query": [f'rid:"{TRACK_B}"'], "fmt": ["json"], "limit": ["1"]})
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_listenbrainz_quota_exhausted_uses_fallback_without_extra_primary_calls(self):
+        busy = HTTPError("https://example.org", 429, "busy", {"X-RateLimit-Reset-In": "60"}, None)
+        fallback_a = {"recordings": [recording_row(TRACK_A, "First", "Alpha")]}
+        fallback_b = {"recordings": [recording_row(TRACK_B, "Second", "Beta")]}
+        with patch.object(rec, "urlopen", side_effect=[
+            busy, self.response(fallback_a), self.response(fallback_b),
+        ]) as fetch:
+            first = rec.retry_tracks([TRACK_A])
+            second = rec.retry_tracks([TRACK_B])
+        self.assertEqual(first.tracks[0].title, "First")
+        self.assertEqual(second.tracks[0].title, "Second")
+        self.assertEqual([urlsplit(c.args[0].full_url).netloc for c in fetch.call_args_list],
+                         ["api.listenbrainz.org", "musicbrainz.org", "musicbrainz.org"])
+        self.assertGreater(rec._RETRY_NOT_BEFORE["ListenBrainz"], self.clock)
+
+    def test_listenbrainz_success_headers_pause_future_primary_calls(self):
+        radio = {OTHER: [artist_row(OTHER, "Alpha", TRACK_A)]}
+        fallback = {"recordings": [recording_row(TRACK_A, "Song", "Alpha")]}
+        with patch.object(rec, "urlopen", side_effect=[
+            self.response(radio, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-In": "30"}),
+            self.response(fallback),
+        ]) as fetch:
+            result = rec.discover(SEED, "Balanced")
+        self.assertEqual(result.tracks[0].title, "Song")
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(urlsplit(fetch.call_args_list[1].args[0].full_url).netloc, "musicbrainz.org")
+
+    def test_both_providers_fail_preserves_partial_primary_result_and_retry(self):
+        primary = {TRACK_A: lb_recording("First", "Alpha")}
+        busy = HTTPError("https://example.org", 503, "busy", {"Retry-After": "30"}, None)
+        with patch.object(rec, "urlopen", side_effect=[
+            self.response(primary), busy, self.response({TRACK_B: lb_recording("Second", "Beta")})
+        ]) as fetch:
+            result = rec.retry_tracks([TRACK_A, TRACK_B])
+            self.assertEqual([t.title for t in result.tracks], ["First"])
+            self.assertEqual(result.pending_recording_ids, (TRACK_B,))
+            self.assertIn("temporarily unavailable", result.track_notice)
+            updated = rec.retry_tracks(result.pending_recording_ids, result.tracks)
+        self.assertEqual([t.title for t in updated.tracks], ["First", "Second"])
+        self.assertEqual(updated.pending_recording_ids, ())
+        self.assertEqual(updated.track_notice, "")
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[-1].args[0].full_url).query),
+                         {"recording_mbids": [TRACK_B], "inc": ["artist"]})
+
+    def test_primary_transient_retry_is_bounded_before_fallback(self):
+        fallback = {"recordings": [recording_row(TRACK_A, "Song", "Alpha")]}
+        with patch.object(rec, "urlopen", side_effect=[
+            URLError("private"), URLError("private"), self.response(fallback),
+        ]) as fetch:
+            result = rec.retry_tracks([TRACK_A])
+        self.assertEqual(result.tracks[0].title, "Song")
+        self.assertEqual(result.track_notice, "")
+        self.assertEqual([urlsplit(c.args[0].full_url).netloc for c in fetch.call_args_list],
+                         ["api.listenbrainz.org", "api.listenbrainz.org", "musicbrainz.org"])
 
     def test_response_size_and_malformed_json(self):
         for content, msg in ((b"!" * (rec.MAX_RESPONSE_BYTES + 1), "too much data"), (b"not json", "unreadable")):
