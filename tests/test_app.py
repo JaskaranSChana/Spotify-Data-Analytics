@@ -526,6 +526,72 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("import_audit", at.session_state)
         self.assertEqual(len(at.metric), 0)
 
+    def test_listenbrainz_profile_explicit_load_refresh_failure_and_disconnect(self):
+        from datetime import datetime, timezone
+        import listenbrainz_history as lb
+        now = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        first = lb.Snapshot("Test User", (lb.Listen(100, "<b>Artist</b>", "<script>Song</script>"),), 1, 0, now)
+        second = lb.Snapshot("Test User", (lb.Listen(200, "New artist", "New track"),), 1, 0, now)
+        with patch.object(lb, "fetch_recent", side_effect=[
+            first, rec.RecommendationError("Service temporarily unavailable."), second
+        ]) as fetch:
+            at = self.start()
+            at.button(key="welcome_demo").click().run()
+            at.radio(key="navigation").set_value("Data & account").run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertTrue(at.button(key="lb_connect").disabled)
+            at.text_input(key="lb_username").set_value("Test User").run()
+            self.assertTrue(at.button(key="lb_connect").disabled)
+            fetch.assert_not_called()
+            at.checkbox(key="lb_consent").check().run()
+            self.assertFalse(at.button(key="lb_connect").disabled)
+            fetch.assert_not_called()
+            at.button(key="lb_connect").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            fetch.assert_called_once_with("Test User")
+            self.assertEqual(at.session_state["source_mode"], "demo")
+            self.assertEqual({m.label: m.value for m in at.metric}["Recent listens"], "1")
+            html = self.ranking_html(at, "ListenBrainz latest listens")
+            self.assertIn("&lt;script&gt;Song&lt;/script&gt;", html)
+            self.assertNotIn("<script>Song</script>", html)
+            at.radio(key="navigation").set_value("Overview").run()
+            at.radio(key="navigation").set_value("Data & account").run()
+            self.assertFalse(at.exception, str(at.exception))
+            fetch.assert_called_once_with("Test User")
+            at.button(key="lb_refresh").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertTrue(any("Refresh failed" in w.value for w in at.warning))
+            self.assertEqual(at.session_state["lb_snapshot"], first)
+            at.button(key="lb_refresh").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertEqual(at.session_state["lb_snapshot"], second)
+            self.assertIn("New track", self.ranking_html(at, "ListenBrainz latest listens"))
+            self.assertFalse(any("Refresh failed" in w.value for w in at.warning))
+            at.button(key="lb_disconnect").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertNotIn("lb_snapshot", at.session_state)
+            self.assertEqual(at.session_state["source_mode"], "demo")
+            self.assertTrue(at.button(key="lb_connect").disabled)
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_listenbrainz_empty_snapshot_can_be_cleared_without_import(self):
+        from datetime import datetime, timezone
+        import listenbrainz_history as lb
+        empty = lb.Snapshot("Test User", (), 0, 0, datetime.now(timezone.utc))
+        with patch.object(lb, "fetch_recent", return_value=empty):
+            at = self.start()
+            at.radio(key="navigation").set_value("Data & account").run()
+            at.text_input(key="lb_username").set_value("Test User").run()
+            at.checkbox(key="lb_consent").check().run()
+            at.button(key="lb_connect").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertTrue(any("no recent listens" in i.value for i in at.info))
+            at.button(key="clear_data").click().run()
+            at.button(key="confirm_clear_data").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertNotIn("lb_snapshot", at.session_state)
+            self.assertEqual(at.title[0].value, "Overview")
+
     def test_account_settings_empty_and_demo(self):
         at = self.start()
         at.radio(key="navigation").set_value("Data & account").run()
