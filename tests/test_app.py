@@ -413,11 +413,26 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("Effective artist count: 13.5" in m.value for m in at.markdown))
         charts = {c.proto.id.rsplit("-", 1)[-1]: json.loads(c.proto.spec)
                   for c in at.get("plotly_chart")}
-        self.assertEqual(set(charts), {"discovery", "platforms", "end_reasons"})
+        self.assertEqual(set(charts), {"discovery", "platforms", "end_reasons", "taste_share", "taste_diversity"})
+        self.assertIn("Music taste evolution", [h.value for h in at.subheader])
+        self.assertEqual(charts["taste_share"]["layout"]["yaxis"]["title"]["text"], "Listening share (%)")
+        self.assertEqual(len(charts["taste_share"]["data"]), 3)
+        self.assertEqual(len(charts["taste_share"]["data"][0]["y"]), 12)
+        self.assertIn("Quartz Harbor", self.ranking_html(at, "Rising favorites"))
+        self.assertIn("Harbor Theory", self.ranking_html(at, "Fading favorites"))
         self.assertEqual(charts["discovery"]["layout"]["height"], 250)
         self.assertIn("Track completed", charts["end_reasons"]["data"][0]["y"])
         self.assertIn("Next button", charts["end_reasons"]["data"][0]["y"])
         self.assertNotIn("trackdone", charts["end_reasons"]["data"][0]["y"])
+        at.selectbox(key="taste_period_days").set_value(14).run()
+        self.assertFalse(at.exception, str(at.exception))
+        self.assertIn("Glass District", self.ranking_html(at, "Rising favorites"))
+        next(m for m in at.multiselect if m.label == "Artists (optional)").set_value(["Lunar Assembly"]).run()
+        self.assertFalse(at.exception, str(at.exception))
+        trend = next(c for c in at.get("plotly_chart") if c.proto.id.endswith("-taste_share"))
+        trace = json.loads(trend.proto.spec)["data"][0]
+        self.assertTrue(all(v == 100.0 for v in trace["y"] if v is not None))
+        self.assertTrue(any("No qualifying changes" in i.value for i in at.info))
 
     def test_discover_sparse_basic_history_and_filter_states(self):
         from datetime import date
@@ -445,6 +460,7 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("Platform details aren't available" in i.value for i in at.info))
         self.assertTrue(any("End-reason details aren't available" in i.value for i in at.info))
         self.assertEqual(len(at.get("plotly_chart")), 1)
+        self.assertTrue(any("at least two different months" in i.value for i in at.info))
         recent = self.ranking_html(at, "Recent discoveries")
         self.assertIn(escape(artist), recent)
         self.assertNotIn(artist, recent)

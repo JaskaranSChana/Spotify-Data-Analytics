@@ -7,7 +7,7 @@ import pandas as pd
 from analytics import (activity_patterns, import_history, make_demo, enrich, filter_history, metrics,
                        daily_trend, hourly_heatmap, discovery_series, longest_streak,
                        artist_summary, track_summary, known_rate, compare_windows,
-                       listening_profile, first_observed_artists, rediscover_artists, end_reason_label)
+                       listening_profile, first_observed_artists, rediscover_artists, end_reason_label, taste_evolution, taste_change)
 
 
 def payload(rows):
@@ -24,6 +24,46 @@ def extended(time, artist="A", track="One", ms=180000, skipped=None, **extra):
 
 
 class AnalyticsTests(unittest.TestCase):
+    def test_taste_evolution_monthly_share_diversity_and_gap(self):
+        df = pd.DataFrame({
+            "day": pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03",
+                                   "2026-03-01", "2026-03-02", "2026-04-01"]),
+            "artist": ["A", "B", "C", "A", "B", "C"],
+            "minutes": [10., 10., 10., 30., 10., 100.],
+        })
+        trend, diversity = taste_evolution(df, "2026-01-01", "2026-03-31", limit=2)
+        self.assertEqual(list(trend.columns), ["A", "B"])
+        self.assertAlmostEqual(trend.iloc[0]["A"], 100/3)
+        self.assertTrue(pd.isna(trend.iloc[1]["A"]))
+        self.assertAlmostEqual(trend.iloc[2]["A"], 75)
+        self.assertAlmostEqual(diversity.effective_artists.iloc[0], 3)
+        self.assertTrue(pd.isna(diversity.effective_artists.iloc[1]))
+        self.assertAlmostEqual(diversity.effective_artists.iloc[2], 1.7547653506)
+        single, _ = taste_evolution(df[df.artist == "A"], "2026-01-01", "2026-03-31")
+        self.assertEqual(single.iloc[0]["A"], 100)
+        self.assertTrue(pd.isna(single.iloc[1]["A"]))
+
+    def test_taste_change_relative_share_and_evidence(self):
+        rows = []
+        for start, a, b in [("2026-06-01", 8., 2.), ("2026-06-15", 2., 8.)]:
+            for day in pd.date_range(start, periods=5):
+                rows.extend([{"day": day, "artist": "A", "minutes": a},
+                             {"day": day, "artist": "B", "minutes": b}])
+        df = pd.DataFrame(rows)
+        changes, status = taste_change(df, "2026-06-01", "2026-06-28", 14)
+        self.assertEqual(status, "ok")
+        self.assertEqual(changes.artist.tolist(), ["B", "A"])
+        self.assertEqual(changes.change_pp.tolist(), [60., -60.])
+        self.assertEqual(changes.previous_share.tolist(), [20., 80.])
+        self.assertEqual(changes.recent_share.tolist(), [80., 20.])
+        self.assertEqual(taste_change(df, "2026-06-02", "2026-06-28", 14)[1], "short_range")
+        self.assertEqual(taste_change(df.iloc[:12], "2026-06-01", "2026-06-28", 14)[1], "sparse")
+        # One artist filter yields 100% shares rather than a spurious change.
+        only = pd.concat([df[df.artist == "A"]] * 2)
+        changes, status = taste_change(only, "2026-06-01", "2026-06-28", 14)
+        self.assertEqual(status, "ok")
+        self.assertTrue(changes.empty)
+
     def test_basic_import_and_units(self):
         frame, audit = import_history([("basic.json", payload([basic("2026-01-01 12:00", ms=120000)]))])
         self.assertEqual(len(frame), 1)

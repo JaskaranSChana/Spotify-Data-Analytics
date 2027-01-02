@@ -15,7 +15,8 @@ from analytics import (MAX_ARCHIVE_MEMBERS, MAX_HISTORY_BYTES, MAX_HISTORY_FILES
                        MAX_UPLOADS, MAX_UPLOAD_BYTES, activity_patterns, artist_summary,
                        compare_windows, daily_trend, discovery_series, enrich,
                        end_reason_label, filter_history, first_observed_artists, hourly_heatmap,
-                       import_history, listening_profile, make_demo, metrics, rediscover_artists, track_summary)
+                       import_history, listening_profile, make_demo, metrics, rediscover_artists, track_summary,
+                       taste_evolution, taste_change)
 
 st.set_page_config(page_title="Soundprint | Music Analytics", layout="wide", initial_sidebar_state="auto")
 ACCENT, MUTED, LIGHT_GRAY = "#36C98F", "#A3A3A3", "#D6D6D6"
@@ -285,6 +286,7 @@ st.markdown("""
 .st-key-recommendation_panel,
 .st-key-discover_profile,
 .st-key-discover_journey,
+.st-key-discover_evolution,
 .st-key-discover_recent,
 .st-key-discover_favorites,
 .st-key-discover_playback,
@@ -319,6 +321,7 @@ st.markdown("""
 .st-key-recommendation_panel h3,
 .st-key-discover_profile h3,
 .st-key-discover_journey h3,
+.st-key-discover_evolution h3,
 .st-key-discover_recent h3,
 .st-key-discover_favorites h3,
 .st-key-discover_playback h3,
@@ -781,7 +784,7 @@ st.markdown("""
     .st-key-artists_rank_panel, .st-key-tracks_rank_panel,
     .st-key-artist_explorer, .st-key-artist_summary_panel,
     .st-key-made_for_you_panel, .st-key-recommendation_panel,
-    .st-key-discover_profile, .st-key-discover_journey,
+    .st-key-discover_profile, .st-key-discover_journey, .st-key-discover_evolution,
     .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback,
     .st-key-account_listenbrainz, .st-key-account_source, .st-key-account_coverage,
     .st-key-account_exports, .st-key-account_privacy,
@@ -817,6 +820,19 @@ st.markdown("""
 .st-key-lb_overview_notice [data-testid="stText"] { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
     .st-key-overview_source_choice [data-testid="stRadioGroup"] { flex-direction: column; }
+}
+.st-key-taste_period_days [data-baseweb="select"] > div { min-height: 44px; }
+.st-key-discover_artist_lists_taste { container-type: inline-size; }
+.st-key-discover_artist_lists_taste [data-testid="stHorizontalBlock"] {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+}
+.st-key-discover_artist_lists_taste [data-testid="stColumn"] {
+    min-width: 0; width: 100% !important;
+}
+@container (max-width: 560px) {
+    .st-key-discover_artist_lists_taste [data-testid="stHorizontalBlock"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 /* Public-profile snapshot: keep long profile and track labels within the panel. */
 .st-key-account_listenbrainz [data-testid="stText"],
@@ -1600,6 +1616,85 @@ def render_recommendations():
                         "[ListenBrainz metadata API](https://listenbrainz.readthedocs.io/en/latest/users/api/metadata.html)")
 
 
+def render_taste_evolution(df, start, end):
+    """Explore the composition of selected listening time without inferring genre or mood."""
+    with st.container(key="discover_evolution"):
+        st.subheader("Music taste evolution")
+        st.caption("How your share of listening time changes within the selected history and filters.")
+        trend, diversity = taste_evolution(df, start, end)
+        if diversity.effective_artists.notna().sum() < 2:
+            st.info("Select listening records from at least two different months to see a trend.")
+        else:
+            st.markdown("**Artist listening share**")
+            fig = go.Figure()
+            for i, artist in enumerate(trend.columns):
+                label = artist if len(artist) <= 24 else f"{artist[:21]}… ({i+1})"
+                fig.add_trace(go.Scatter(
+                    x=trend.index.strftime("%Y-%m-%d").tolist(),
+                    y=[None if pd.isna(v) else float(v) for v in trend[artist]],
+                    name=escape(label), mode="lines+markers", connectgaps=False,
+                    line=dict(color=[ACCENT, LIGHT_GRAY, MUTED][i], width=3 if i == 0 else 2,
+                              dash=["solid", "dash", "dot"][i]),
+                    customdata=[escape(artist)] * len(trend),
+                    hovertemplate="%{customdata}<br>%{x|%b %Y}<br>%{y:.1f}% of listening time<extra></extra>"))
+            fig.update_xaxes(type="date", tickformat="%b %Y", nticks=5, showgrid=False)
+            fig.update_yaxes(title="Listening share (%)", range=[0, 100], ticksuffix="%")
+            chart(fig, "taste_share", height=270)
+            st.caption("Up to three artists with the most listening minutes across the selection; "
+                       "share is divided by all selected minutes in each month. "
+                       "Months without records have gaps, and the first or last month may be partial.")
+
+            st.markdown("**Listening diversity**")
+            fig = go.Figure(go.Scatter(
+                x=diversity.month.dt.strftime("%Y-%m-%d").tolist(),
+                y=[None if pd.isna(v) else float(v) for v in diversity.effective_artists],
+                mode="lines+markers", connectgaps=False, showlegend=False,
+                line=dict(color=ACCENT, width=2),
+                hovertemplate="%{x|%b %Y}<br>%{y:.1f} effective artists<extra></extra>"))
+            fig.update_xaxes(type="date", tickformat="%b %Y", nticks=5, showgrid=False)
+            fig.update_yaxes(title="Effective artists", rangemode="tozero")
+            chart(fig, "taste_diversity", height=230)
+            st.caption("Effective artists measures how evenly listening time is spread. "
+                       "1 means a single artist; 5 means listening is as balanced as five equally played artists. "
+                       "It is not a genre or mood score.")
+
+        st.divider()
+        st.markdown("**Compare recent periods**")
+        days = st.selectbox("Days per period", [14, 30, 60], index=1,
+                            format_func=lambda n: f"{n} days", key="taste_period_days")
+        changes, status = taste_change(df, start, end, days)
+        if status == "short_range":
+            st.info(f"Select at least {2 * days} calendar days for this comparison.")
+        elif status == "sparse":
+            st.info("Both periods need at least 10 listening events across three active days.")
+        else:
+            finish = pd.Timestamp(end)
+            recent_start = finish - pd.Timedelta(days=days - 1)
+            prior_end = recent_start - pd.Timedelta(days=1)
+            prior_start = recent_start - pd.Timedelta(days=days)
+            st.caption(f"Previous: {prior_start:%b %d, %Y} – {prior_end:%b %d, %Y} · "
+                       f"Recent: {recent_start:%b %d, %Y} – {finish:%b %d, %Y}")
+            with st.container(key="discover_artist_lists_taste"):
+                a, b = st.columns(2, gap="medium")
+                rising = changes.loc[changes.change_pp.gt(0)].head(3)
+                fading = changes.loc[changes.change_pp.lt(0)].sort_values(
+                    ["change_pp", "artist"], ascending=[True, True]).head(3)
+                for col, title, rows in [(a, "Rising favorites", rising), (b, "Fading favorites", fading)]:
+                    with col:
+                        st.markdown(f"**{title}**")
+                        if rows.empty:
+                            st.info("No qualifying changes in this selection.")
+                        else:
+                            discovery_list([
+                                (row.artist, f"{row.previous_share:.1f}% → {row.recent_share:.1f}% of time",
+                                 f"{row.change_pp:+.1f} pp")
+                                for row in rows.itertuples(index=False)
+                            ], title)
+        st.caption("Changes are in percentage points (pp), not relative percent. "
+                   "At least 3 pp and three artist events in the higher-share period are required. "
+                   "A share can rise even if listening minutes fall; this does not prove a change in preference.")
+
+
 def render_listenbrainz_overview():
     """Count-based analytics only for a bounded snapshot; no imported-history filters."""
     snapshot = st.session_state.get("lb_snapshot")
@@ -2023,6 +2118,8 @@ elif section == "Discover":
             c1.metric("Events on repeat tracks", f"{summary['repeat_share']:.1f}%")
             c2.metric("First-observed artists", f"{len(new_artists):,}")
             c3.metric("Time with top 5 artists", f"{summary['top5_share']:.1f}%")
+
+    render_taste_evolution(df, start, end)
 
     with st.container(key="discover_journey"):
         st.subheader("Your discovery journey")
