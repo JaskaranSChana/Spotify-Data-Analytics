@@ -9,6 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import recommendations as rec
+import listenbrainz_history as lb
 
 from analytics import (MAX_ARCHIVE_MEMBERS, MAX_HISTORY_BYTES, MAX_HISTORY_FILES, MAX_HISTORY_ROWS,
                        MAX_UPLOADS, MAX_UPLOAD_BYTES, activity_patterns, artist_summary,
@@ -287,6 +288,7 @@ st.markdown("""
 .st-key-discover_recent,
 .st-key-discover_favorites,
 .st-key-discover_playback,
+.st-key-account_listenbrainz,
 .st-key-account_source,
 .st-key-account_coverage,
 .st-key-account_exports,
@@ -320,6 +322,7 @@ st.markdown("""
 .st-key-discover_recent h3,
 .st-key-discover_favorites h3,
 .st-key-discover_playback h3,
+.st-key-account_listenbrainz h3,
 .st-key-account_source h3,
 .st-key-account_coverage h3,
 .st-key-account_exports h3,
@@ -780,7 +783,7 @@ st.markdown("""
     .st-key-made_for_you_panel, .st-key-recommendation_panel,
     .st-key-discover_profile, .st-key-discover_journey,
     .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback,
-    .st-key-account_source, .st-key-account_coverage,
+    .st-key-account_listenbrainz, .st-key-account_source, .st-key-account_coverage,
     .st-key-account_exports, .st-key-account_privacy,
     .st-key-import_upload, .st-key-import_preview_panel { padding: 16px; }
     .st-key-activity_patterns [data-testid="stMetricValue"],
@@ -789,6 +792,19 @@ st.markdown("""
     .st-key-discover_playback_stats [data-testid="stMetricValue"] { font-size: 24px; }
     .st-key-discover_profile h3 { font-size: 24px; }
     .st-key-account_audit [data-testid="stMetricValue"] { font-size: 24px; }
+}
+/* Public-profile snapshot: keep long profile and track labels within the panel. */
+.st-key-account_listenbrainz [data-testid="stText"],
+.st-key-account_listenbrainz [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
+.st-key-account_listenbrainz :is(button, input) { min-height: 44px; }
+.st-key-account_listenbrainz .discovery-value { white-space: normal; text-align: right; max-width: 18ch; }
+@media (max-width: 640px) {
+    .st-key-lb_metrics [data-testid="stHorizontalBlock"] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+    .st-key-lb_metrics [data-testid="stColumn"] { width: 100% !important; min-width: 0; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -1008,6 +1024,98 @@ def coverage_list(df):
             f'{"".join(rows)}</ul>')
 
 
+
+def disconnect_listenbrainz():
+    """Remove only the linked public profile and its snapshot from this session."""
+    for key in ("lb_snapshot", "lb_username", "lb_consent", "lb_error"):
+        st.session_state.pop(key, None)
+
+
+def reset_listenbrainz_error():
+    st.session_state.pop("lb_error", None)
+
+
+def clear_all_listening_history():
+    disconnect_listenbrainz()
+    choose_source("welcome")
+
+
+def load_listenbrainz_snapshot(username):
+    """Explicit user action only; preserve the last good snapshot on failure."""
+    try:
+        snapshot = lb.fetch_recent(username)
+    except rec.RecommendationError as exc:
+        st.session_state["lb_error"] = str(exc)
+        return
+    st.session_state["lb_snapshot"] = snapshot
+    st.session_state.pop("lb_error", None)
+
+
+def render_listenbrainz():
+    """Read-only public recent history, intentionally separate from Spotify imports."""
+    with st.container(key="account_listenbrainz"):
+        st.subheader("ListenBrainz")
+        snapshot = st.session_state.get("lb_snapshot")
+        if snapshot is None:
+            st.write("Load recent music listens from your public ListenBrainz profile.")
+            st.caption("No password or API token is needed. This does not sign in to Spotify or verify account ownership. "
+                       "Only load a profile you are comfortable viewing on this server.")
+            st.markdown("[Create a ListenBrainz account or view your profile](https://listenbrainz.org/)")
+            username = st.text_input("ListenBrainz username", key="lb_username",
+                                     max_chars=lb.MAX_USERNAME_LENGTH, placeholder="Your public username",
+                                     on_change=reset_listenbrainz_error)
+            consent = st.checkbox("I understand my public username is sent to ListenBrainz and recent records "
+                                  "are loaded into this Soundprint session.", key="lb_consent")
+            if st.button("Load recent listens", key="lb_connect", type="primary",
+                         icon=":material/sync:", width="stretch", disabled=not username.strip() or not consent):
+                with st.spinner("Loading recent listens…"):
+                    load_listenbrainz_snapshot(username)
+                if "lb_snapshot" in st.session_state:
+                    st.rerun()
+            if st.session_state.get("lb_error"):
+                st.error(st.session_state["lb_error"])
+                st.caption("Check the public profile name and try again.")
+            return
+
+        st.markdown("**Public profile linked**")
+        st.text(snapshot.username)
+        st.caption(f"Last refreshed {snapshot.refreshed_at:%b %d, %Y · %H:%M UTC}. "
+                   f"Up to {lb.MAX_RECENT_LISTENS} recent records; refresh replaces this snapshot. "
+                   "No automatic background sync.")
+        left, right = st.columns(2)
+        if left.button("Refresh recent listens", key="lb_refresh", type="primary",
+                       icon=":material/refresh:", width="stretch"):
+            with st.spinner("Refreshing recent listens…"):
+                load_listenbrainz_snapshot(snapshot.username)
+            st.rerun()
+        right.button("Disconnect profile", key="lb_disconnect", icon=":material/link_off:",
+                     width="stretch", on_click=disconnect_listenbrainz)
+        if st.session_state.get("lb_error"):
+            st.warning("Refresh failed. Showing your last successful snapshot. " + st.session_state["lb_error"])
+        st.caption("These records are separate from the imported-history dashboard and its filters. "
+                   "Actual played minutes, skip flags and private-session status are not inferred.")
+        if not snapshot.listens:
+            st.info("This profile has no recent listens yet. Record some listens in ListenBrainz, then refresh.")
+            return
+        with st.container(key="lb_metrics"):
+            for col, (label, value) in zip(st.columns(3), [
+                ("Recent listens", len(snapshot.listens)),
+                ("Distinct artist names", snapshot.unique_artists),
+                ("Distinct track–artist pairs", snapshot.unique_tracks),
+            ]):
+                col.metric(label, f"{value:,}")
+        if snapshot.excluded:
+            st.caption(f"{snapshot.excluded:,} of {snapshot.received:,} returned records lacked usable details and were excluded.")
+        st.caption(f"Snapshot: {snapshot.listens[-1].utc_time} – {snapshot.listens[0].utc_time}")
+        st.markdown("**Most-listened-to artists in this snapshot**")
+        discovery_list([(name, "", f"{count:,} " + ("listen" if count == 1 else "listens"))
+                        for name, count in snapshot.top_artists()], "ListenBrainz top artists")
+        st.markdown("**Latest listens**")
+        discovery_list([(item.track, item.artist, item.utc_time) for item in snapshot.listens[:10]],
+                       "ListenBrainz latest listens")
+        st.caption("Disconnect removes these loaded records and profile details from this session, "
+                   "not from ListenBrainz. No token or full listening-history file is stored by this connection.")
+
 def render_account(base=None, audit=None, mode="No history loaded", selected_df=None,
                    start=None, end=None, zone=None, selection_message=None):
     """Keep source management accessible even when selected data is unavailable."""
@@ -1045,6 +1153,9 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
         st.divider()
         st.markdown("**Spotify connection**")
         st.caption("Direct account sync is not supported. Use a listening-history export instead.")
+        st.markdown("[Request your Spotify history](https://www.spotify.com/account/privacy/)")
+
+    render_listenbrainz()
 
     with st.container(key="account_coverage"):
         st.subheader("Data coverage")
@@ -1108,15 +1219,15 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
     with st.container(key="account_privacy"):
         st.subheader("Privacy & data management")
         st.write("Uploaded files reach the running server. Unused sensitive fields are excluded from normalized results; run Soundprint locally for private listening history.")
-        if has_source:
+        if has_source or st.session_state.get("lb_snapshot") is not None:
             st.button("Clear listening history", icon=":material/delete_outline:", key="clear_data",
                       on_click=set_account_confirmation, args=("clear",))
             if pending == "clear":
-                st.warning("Clear the loaded history from this session and return to Overview? "
-                           "Original files and previous downloads will not be deleted.")
+                st.warning("Clear loaded history and any ListenBrainz profile snapshot from this session, then return to Overview? "
+                           "Original files, previous downloads and provider records will not be deleted.")
                 left, right = st.columns(2)
                 left.button("Confirm clear history", key="confirm_clear_data", width="stretch",
-                            on_click=choose_source, args=("welcome",))
+                            on_click=clear_all_listening_history)
                 right.button("Cancel", key="cancel_clear_data", width="stretch",
                              on_click=cancel_account_confirmation)
         else:
@@ -1124,11 +1235,12 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
 
     with st.expander("Data definitions and limitations", expanded=False):
         st.markdown("""
-- **Source:** standard or extended streaming-history JSON, uploaded individually or inside a compatible ZIP; music events only when music-specific fields identify them. Basic exports may not distinguish other media.
+- **Imported dashboard source:** standard or extended streaming-history JSON, uploaded individually or inside a compatible ZIP; music events only when music-specific fields identify them. Basic exports may not distinguish other media.
 - **Time:** milliseconds played divided by 60,000. Event timestamps represent playback ends; local dates and hours use your chosen time zone.
 - **Listening event:** a positive-duration record of at most 24 hours with a valid timestamp, artist and track; not an official Spotify stream.
 - **Unique tracks:** track URI when available; otherwise normalized artist and title. Mixing historical export formats can produce imperfect identity matching.
 - **Duplicates:** same timestamp, artist, track and played duration; removed as probable duplicate export records.
+- **ListenBrainz snapshot:** up to 100 recent public records, counted separately; no listening-duration or privacy flags are inferred.
 - **Privacy:** sensitive unused fields are not retained in normalized results. This does not prevent raw files from reaching the server during upload. Use local execution for personal data.
 """)
     st.markdown("[Spotify data export reference](https://support.spotify.com/us/article/understanding-your-data/) · [Streamlit upload behavior](https://docs.streamlit.io/knowledge-base/using-streamlit/where-file-uploader-store-when-deleted)")
