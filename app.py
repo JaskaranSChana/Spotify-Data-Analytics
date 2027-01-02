@@ -64,7 +64,7 @@ def rank_chart(table, label, key, color=ACCENT, metric="minutes", n=10, compact_
     chart(fig, key, height=height if height is not None else max(290, 38 * len(top) + 84))
 
 
-def ranking_list(table, metric, n, *, tracks=False, label, show_artist=True):
+def ranking_list(table, metric, n, *, tracks=False, label, show_artist=True, count_unit="event"):
     """Accessible ranked rows with full names and a bar relative to the leader."""
     top = table.nlargest(n, metric).copy()
     if top.empty:
@@ -86,7 +86,7 @@ def ranking_list(table, metric, n, *, tracks=False, label, show_artist=True):
         if metric == "minutes":
             quantity = "<0.1 min" if 0 < value < 0.05 else f"{value:,.1f} min"
         else:
-            quantity = f"{int(value):,} " + ("event" if value == 1 else "events")
+            quantity = f"{int(value):,} " + (count_unit if value == 1 else count_unit + "s")
         width = min(100.0, max(0.0, 100 * value / maximum)) if maximum > 0 else 0.0
         name = escape(str(row["display_name"]))
         detail = f'<span class="rank-artist">{escape(str(row["artist"]))}</span>' if tracks and show_artist else ""
@@ -793,6 +793,31 @@ st.markdown("""
     .st-key-discover_profile h3 { font-size: 24px; }
     .st-key-account_audit [data-testid="stMetricValue"] { font-size: 24px; }
 }
+/* Overview data-source controls and count-based public-profile view. */
+.st-key-overview_source_choice [data-testid="stRadioGroup"] {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.st-key-overview_source_choice [data-testid="stRadioOption"] {
+    border: 1px solid #454545;
+    border-radius: 8px;
+    min-height: 44px;
+    padding: 8px 16px;
+}
+.st-key-overview_source_choice [data-testid="stRadioOption"]:has(input:checked),
+.st-key-overview_source_choice [data-selected] [data-testid="stRadioOption"] {
+    border-color: #36C98F;
+    background: #25332D;
+}
+.st-key-overview_source_choice [data-testid="stRadioOption"]:has(input:focus-visible) {
+    outline: 2px solid #F5F5F5;
+    outline-offset: 2px;
+}
+.st-key-lb_overview_notice { overflow-wrap: anywhere; }
+.st-key-lb_overview_notice [data-testid="stText"] { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+    .st-key-overview_source_choice [data-testid="stRadioGroup"] { flex-direction: column; }
+}
 /* Public-profile snapshot: keep long profile and track labels within the panel. */
 .st-key-account_listenbrainz [data-testid="stText"],
 .st-key-account_listenbrainz [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
@@ -819,6 +844,7 @@ PAGE_ICONS = {
 }
 st.session_state.setdefault("source_mode", "welcome")
 st.session_state.setdefault("data_revision", 0)
+st.session_state.setdefault("overview_lb", False)
 
 
 def clear_personalized_state():
@@ -827,17 +853,45 @@ def clear_personalized_state():
             st.session_state.pop(key, None)
 
 
-def choose_source(mode, go_overview=True):
-    """Start a different data source and discard the previous session's import."""
+def choose_source(mode, go_overview=True, *, retain_import=False):
+    """Explicit source activation; only confirmed replacement/clear discards saved data."""
     st.session_state["source_mode"] = mode
+    st.session_state["overview_lb"] = False
     st.session_state["data_revision"] += 1
-    st.session_state.pop("imported_history", None)
-    st.session_state.pop("import_audit", None)
+    if not retain_import:
+        st.session_state.pop("imported_history", None)
+        st.session_state.pop("import_audit", None)
     st.session_state.pop("import_preview", None)
     st.session_state.pop("account_pending_action", None)
     clear_personalized_state()
     if go_overview:
         st.session_state["navigation"] = "Overview"
+
+
+def activate_saved_import():
+    """Resume an existing normalized import instead of asking for the file again."""
+    choose_source("import", retain_import=True)
+
+
+def change_overview_source():
+    choice = st.session_state["overview_source_choice"]
+    if choice == "ListenBrainz":
+        st.session_state["overview_lb"] = True
+        st.session_state.pop("import_preview", None)
+    elif choice == "Demo":
+        if st.session_state["source_mode"] != "demo":
+            choose_source("demo", retain_import=True)
+        else:
+            st.session_state["overview_lb"] = False
+    elif choice == "Imported history":
+        if st.session_state["source_mode"] != "import":
+            activate_saved_import()
+        else:
+            st.session_state["overview_lb"] = False
+
+
+def open_listenbrainz_account():
+    st.session_state["navigation"] = "Data & account"
 
 
 # Navigation remains visible before and after loading a history.
@@ -854,12 +908,16 @@ source = st.session_state["source_mode"]
 revision = st.session_state["data_revision"]
 loaded = source == "demo" or (source == "import" and "imported_history" in st.session_state)
 st.sidebar.divider()
-if source == "demo":
+if section == "Overview" and st.session_state["overview_lb"]:
+    st.sidebar.caption("ListenBrainz · recent public records")
+elif source == "demo":
     st.sidebar.caption("Fictional demo data")
 elif loaded:
     st.sidebar.caption("Imported history")
 else:
     st.sidebar.caption("No history loaded")
+if section != "Overview" and st.session_state["overview_lb"]:
+    st.sidebar.caption("ListenBrainz analytics are currently on Overview only.")
 st.sidebar.caption("Independent project · Not affiliated with Spotify")
 
 
@@ -869,7 +927,7 @@ def welcome_actions(key_prefix, primary=True):
     left.button("Explore demo", type="primary" if primary else "secondary", width="stretch", key=key_prefix + "_demo",
                 on_click=choose_source, args=("demo",))
     right.button("Import listening history", width="stretch", key=key_prefix + "_import",
-                 on_click=choose_source, args=("import",))
+                 on_click=activate_saved_import)
 
 
 def import_source_summary(audit):
@@ -1052,7 +1110,7 @@ def load_listenbrainz_snapshot(username):
 
 
 def render_listenbrainz():
-    """Read-only public recent history, intentionally separate from Spotify imports."""
+    """Manage the public recent history used by the count-based Overview."""
     with st.container(key="account_listenbrainz"):
         st.subheader("ListenBrainz")
         snapshot = st.session_state.get("lb_snapshot")
@@ -1092,7 +1150,7 @@ def render_listenbrainz():
                      width="stretch", on_click=disconnect_listenbrainz)
         if st.session_state.get("lb_error"):
             st.warning("Refresh failed. Showing your last successful snapshot. " + st.session_state["lb_error"])
-        st.caption("These records are separate from the imported-history dashboard and its filters. "
+        st.caption("View this snapshot in Overview by selecting ListenBrainz. Imported-history filters do not apply. "
                    "Actual played minutes, skip flags and private-session status are not inferred.")
         if not snapshot.listens:
             st.info("This profile has no recent listens yet. Record some listens in ListenBrainz, then refresh.")
@@ -1131,7 +1189,11 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
                        (" No personal data is included." if mode == "Fictional demo" else ""))
         else:
             st.write("No listening history loaded.")
-        if mode == "Imported history":
+        if "imported_history" in st.session_state:
+            if mode != "Imported history":
+                st.caption("An imported history is retained in this session.")
+                st.button("View imported history", key="account_resume_import", width="stretch",
+                          on_click=activate_saved_import)
             st.button("Import listening history", type="primary", icon=":material/upload:",
                       width="stretch", key="account_import", on_click=set_account_confirmation,
                       args=("replace",))
@@ -1219,7 +1281,7 @@ def render_account(base=None, audit=None, mode="No history loaded", selected_df=
     with st.container(key="account_privacy"):
         st.subheader("Privacy & data management")
         st.write("Uploaded files reach the running server. Unused sensitive fields are excluded from normalized results; run Soundprint locally for private listening history.")
-        if has_source or st.session_state.get("lb_snapshot") is not None:
+        if has_source or "imported_history" in st.session_state or st.session_state.get("lb_snapshot") is not None:
             st.button("Clear listening history", icon=":material/delete_outline:", key="clear_data",
                       on_click=set_account_confirmation, args=("clear",))
             if pending == "clear":
@@ -1292,7 +1354,7 @@ def render_made_for_you(df=None, base=None, scope=()):
             st.caption(("The demo contains fictional artists. " if source == "demo" else "") +
                        "Import listening history to personalize recommendations, or use the manual artist search below.")
             st.button("Import listening history", key="made_import", icon=":material/upload:",
-                      on_click=choose_source, args=("import",))
+                      on_click=activate_saved_import)
             return
         if df is None or df.empty:
             st.caption("No listening events match your selection. Adjust Filters to get started.")
@@ -1538,13 +1600,102 @@ def render_recommendations():
                         "[ListenBrainz metadata API](https://listenbrainz.readthedocs.io/en/latest/users/api/metadata.html)")
 
 
+def render_listenbrainz_overview():
+    """Count-based analytics only for a bounded snapshot; no imported-history filters."""
+    snapshot = st.session_state.get("lb_snapshot")
+    with st.container(key="lb_overview_notice"):
+        if snapshot is None:
+            with st.container(key="welcome_panel"):
+                st.subheader("Connect a ListenBrainz profile")
+                st.write("Load recent public listens to see your favorite music and listening patterns.")
+                st.button("Set up ListenBrainz", key="overview_lb_setup", type="primary",
+                          icon=":material/link:", on_click=open_listenbrainz_account)
+            return
+        st.text(f"Public profile: {snapshot.username}")
+        st.caption(f"Last refreshed {snapshot.refreshed_at:%b %d, %Y · %H:%M UTC} · "
+                   f"Up to {lb.MAX_RECENT_LISTENS} recent public records, not full history.")
+        st.button("Manage or refresh profile", key="overview_lb_manage", type="primary",
+                  icon=":material/settings:", on_click=open_listenbrainz_account)
+        if st.session_state.get("lb_error"):
+            st.warning("Refresh failed. Showing your last successful snapshot. " + st.session_state["lb_error"])
+        st.caption("Overview uses UTC dates and recorded listens only. Other analytics pages still use demo "
+                   "or imported history. Listening duration and private-session flags are not available here.")
+        if snapshot.excluded:
+            st.caption(f"{snapshot.excluded:,} of {snapshot.received:,} returned records were excluded.")
+        if not snapshot.listens:
+            st.info("This profile has no recent listens yet. Record some listens in ListenBrainz, then refresh.")
+            return
+        st.caption(f"Observed range: {snapshot.listens[-1].utc_time} – {snapshot.listens[0].utc_time}")
+
+    with st.container(key="overview_stats"):
+        for col, (label, value) in zip(st.columns(4), [
+            ("Recorded listens", len(snapshot.listens)),
+            ("Unique artist names", snapshot.unique_artists),
+            ("Unique tracks", snapshot.unique_tracks),
+            ("Active days (UTC)", snapshot.active_days),
+        ]):
+            col.metric(label, f"{value:,}")
+
+    with st.container(key="overview_trend"):
+        with st.container(horizontal=True, horizontal_alignment="distribute",
+                          vertical_alignment="center", gap="small"):
+            st.subheader("Listening over time", width="content")
+            aggregation = st.segmented_control("Time scale", ["Daily", "Monthly"], default="Daily",
+                                               required=True, label_visibility="collapsed",
+                                               key="lb_trend_scale", width="content")
+        counts = snapshot.counts_over_time(monthly=aggregation == "Monthly")
+        fig = go.Figure(go.Bar(x=[day for day, _ in counts], y=[count for _, count in counts],
+                               marker_color=ACCENT, hovertemplate=("%{x|%Y-%m}<br>%{y} recorded listens<extra></extra>"
+                               if aggregation == "Monthly" else "%{x|%Y-%m-%d}<br>%{y} recorded listens<extra></extra>")))
+        fig.update_xaxes(type="date", title="UTC month" if aggregation == "Monthly" else "UTC date",
+                         tickformat="%b %Y" if aggregation == "Monthly" else "%b %d, %Y", nticks=5, showgrid=False)
+        fig.update_yaxes(title="Recorded listens", rangemode="tozero", dtick=1 if max(n for _, n in counts) < 6 else None)
+        chart(fig, "lb_overview_time", height=310)
+        st.caption("Bars count only returned records. Gaps in this limited snapshot are not proof of inactivity.")
+
+    with st.container(key="artist_rankings"):
+        a, b = st.columns(2, gap="medium")
+        with a, st.container(key="overview_artists_panel"):
+            st.subheader("Top artists")
+            artists = pd.DataFrame(snapshot.top_artists(8), columns=["artist", "events"])
+            ranking_list(artists, "events", 8, label="ListenBrainz Overview artists", count_unit="listen")
+        with b, st.container(key="overview_tracks_panel"):
+            st.subheader("Top tracks")
+            tracks = pd.DataFrame(snapshot.top_tracks(8), columns=["artist", "track", "events"])
+            ranking_list(tracks, "events", 8, tracks=True, label="ListenBrainz Overview tracks", count_unit="listen")
+
+    with st.container(key="overview_insights"):
+        st.subheader("Listening by weekday")
+        counts = snapshot.weekday_counts()
+        fig = go.Figure(go.Bar(x=DAYS, y=counts, marker_color=ACCENT,
+                               hovertemplate="%{x}<br>%{y} recorded listens<extra></extra>"))
+        fig.update_yaxes(title="Recorded listens", rangemode="tozero", dtick=1 if max(counts) < 6 else None)
+        fig.update_xaxes(showgrid=False)
+        chart(fig, "lb_overview_weekday", height=270)
+        st.caption("Total returned listens by UTC weekday, not a typical weekly average. Unique tracks use normalized artist/title pairs.")
+
+
+
+
 # Use the same title sizing and toolbar clearance on every view.
 with st.container(horizontal=True, horizontal_alignment="distribute",
                   vertical_alignment="center", gap="small", key="page_header"):
     st.title(section, width="content")
-    if loaded and section == "Overview" and source == "demo":
+    if (loaded and section == "Overview" and source == "demo"
+            and not st.session_state["overview_lb"] and "imported_history" not in st.session_state):
         st.button("Import listening history", type="primary", icon=":material/upload:",
                   on_click=choose_source, args=("import",), key="overview_import", wrap=True)
+
+if section == "Overview":
+    # Keep this widget in sync with actions such as Explore demo or Clear history.
+    active_choice = ("ListenBrainz" if st.session_state["overview_lb"] else
+                     {"demo": "Demo", "import": "Imported history"}.get(source))
+    st.session_state["overview_source_choice"] = active_choice
+    st.radio("Listening data source", ["Demo", "Imported history", "ListenBrainz"],
+             index=None, horizontal=True, key="overview_source_choice", on_change=change_overview_source)
+    if st.session_state["overview_lb"]:
+        render_listenbrainz_overview()
+        st.stop()
 
 if not loaded:
     if section == "Overview" and source == "welcome":
@@ -1562,7 +1713,7 @@ if not loaded:
                 st.markdown(f"**{heading}**")
                 st.write(body)
         st.caption("No personal listening history imported.")
-    elif source == "import" and section in ("Overview", "Data & account"):
+    elif source == "import" and section in ("Overview", "Data & account") and not st.session_state["overview_lb"]:
         render_import()
     elif section == "Data & account":
         render_account()

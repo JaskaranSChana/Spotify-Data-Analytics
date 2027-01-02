@@ -61,11 +61,35 @@ class ListenBrainzHistoryTests(unittest.TestCase):
         self.assertFalse(hasattr(snapshot.listens[0], "private"))
         self.assertEqual(snapshot.refreshed_at, NOW)
 
+    def test_count_based_overview_groups_utc_dates_and_normalized_pairs(self):
+        def ts(y, m, d, h=0):
+            return int(datetime(y, m, d, h, tzinfo=timezone.utc).timestamp())
+        snapshot = lb.parse_snapshot(payload([
+            row(ts(2026, 5, 31, 23), "Artist A", "Song"),
+            row(ts(2026, 6, 1), " artist a ", "song"),
+            row(ts(2026, 6, 1), "Artist B", "Song"),
+            row(ts(2026, 6, 3), "Artist A", "New song"),
+        ]), "Test User", NOW)
+        self.assertEqual(snapshot.active_days, 3)
+        self.assertEqual(snapshot.counts_over_time(), [
+            ("2026-05-31", 1), ("2026-06-01", 2), ("2026-06-03", 1)])
+        self.assertEqual(snapshot.counts_over_time(monthly=True), [
+            ("2026-05-01", 1), ("2026-06-01", 3)])
+        self.assertEqual(snapshot.weekday_counts(), [2, 0, 1, 0, 0, 0, 1])
+        self.assertEqual(snapshot.unique_tracks, 3)
+        self.assertEqual(snapshot.top_tracks(), [
+            ("artist a", "song", 2), ("Artist A", "New song", 1), ("Artist B", "Song", 1)])
+        self.assertEqual(len(snapshot.top_tracks(1)), 1)
+
     def test_empty_valid_profile(self):
         snapshot = lb.parse_snapshot(payload([]), "Test User", NOW)
         self.assertEqual(snapshot.listens, ())
         self.assertEqual(snapshot.unique_tracks, 0)
         self.assertEqual(snapshot.top_artists(), [])
+        self.assertEqual(snapshot.active_days, 0)
+        self.assertEqual(snapshot.counts_over_time(), [])
+        self.assertEqual(snapshot.weekday_counts(), [0] * 7)
+        self.assertEqual(snapshot.top_tracks(), [])
 
     def test_malformed_wrong_profile_and_oversized_rejected(self):
         for data in (None, {}, {"payload": {"listens": "bad"}}, payload([], "Different"),

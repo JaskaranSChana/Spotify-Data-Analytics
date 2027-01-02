@@ -44,6 +44,34 @@ class Snapshot:
     def unique_tracks(self):
         return len({(rec.name_key(item.artist), rec.name_key(item.track)) for item in self.listens})
 
+    @property
+    def active_days(self):
+        return len(self.counts_over_time())
+
+    def counts_over_time(self, monthly=False):
+        """Aggregate recorded listens by UTC calendar day or month, without imputing gaps."""
+        counts = Counter()
+        for item in self.listens:
+            day = datetime.fromtimestamp(item.timestamp, timezone.utc).date()
+            key = day.replace(day=1) if monthly else day
+            counts[key.isoformat()] += 1
+        return sorted(counts.items())
+
+    def weekday_counts(self):
+        counts = Counter(datetime.fromtimestamp(item.timestamp, timezone.utc).weekday()
+                         for item in self.listens)
+        return [counts[i] for i in range(7)]
+
+    def top_tracks(self, limit=5):
+        """Group by normalized credited artist/title pair, not claimed recording identity."""
+        names, counts = {}, Counter()
+        for item in self.listens:
+            key = (rec.name_key(item.artist), rec.name_key(item.track))
+            names.setdefault(key, (item.artist, item.track))
+            counts[key] += 1
+        return [(*names[key], count) for key, count in
+                sorted(counts.items(), key=lambda p: (-p[1], p[0]))[:limit]]
+
     def top_artists(self, limit=5):
         names = {}
         counts = Counter()
