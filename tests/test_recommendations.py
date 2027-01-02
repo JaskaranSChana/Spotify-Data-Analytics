@@ -53,6 +53,73 @@ class RecommendationTests(unittest.TestCase):
         response.__enter__.return_value = body
         return response
 
+    def test_personalized_combines_seeds_and_excludes_known_names(self):
+        seeds = [rec.TasteSeed(rec.Artist(SEED, "Favorite A"), 100.0),
+                 rec.TasteSeed(rec.Artist(OTHER, "Favorite B"), 20.0)]
+        new = rec.Artist(THIRD, "New artist")
+        known = rec.Artist(TRACK_UNRELATED, "  KNOWN artist  ")
+        second = rec.Artist(TRACK_SEED, "Another new artist")
+        song_a = rec.Track(TRACK_A, "Different song", "New artist")
+        song_b = rec.Track(TRACK_B, "Already heard", "Known artist")
+        with patch.object(rec, "_radio_candidates", side_effect=[
+            ([new, known], [TRACK_A, TRACK_B]),
+            ([new, second], [TRACK_A]),
+        ]) as radio, patch.object(rec, "retry_tracks", return_value=rec.TrackLoad([song_b, song_a])) as metadata:
+            result = rec.personalize(seeds, {"Known artist"}, {("known artist", "ALREADY HEARD")})
+        self.assertEqual(radio.call_args_list[0].args, (SEED, "Balanced"))
+        self.assertEqual(radio.call_args_list[1].args, (OTHER, "Balanced"))
+        metadata.assert_called_once_with([TRACK_A, TRACK_B])
+        self.assertEqual(result.artists, [new, second])
+        self.assertEqual(result.tracks, [song_a])
+        self.assertEqual(result.artist_reasons[THIRD], ("Favorite A", "Favorite B"))
+        self.assertEqual(result.track_reasons[TRACK_A], ("Favorite A", "Favorite B"))
+
+    def test_personalized_weights_and_partial_failure(self):
+        seeds = [rec.TasteSeed(rec.Artist(SEED, "Favorite A"), 100),
+                 rec.TasteSeed(rec.Artist(OTHER, "Favorite B"), 20)]
+        first = rec.Artist(THIRD, "Zulu")
+        second = rec.Artist(TRACK_SEED, "Alpha")
+        with patch.object(rec, "_radio_candidates", side_effect=[([first], []), ([second], [])]), \
+             patch.object(rec, "retry_tracks") as details:
+            result = rec.personalize(seeds, set(), set())
+        self.assertEqual(result.artists, [first, second])
+        details.assert_not_called()
+        with patch.object(rec, "_radio_candidates", side_effect=[
+            rec.RecommendationError("Unavailable"), ([second], []),
+        ]):
+            result = rec.personalize(seeds, set(), set())
+        self.assertEqual(result.artists, [second])
+        self.assertIn("1 of 2", result.notice)
+        with patch.object(rec, "_radio_candidates", side_effect=rec.RecommendationError("Unavailable")):
+            with self.assertRaises(rec.RecommendationError):
+                rec.personalize(seeds, set(), set())
+
+    def test_personalized_validates_seed_limit_and_duplicate_ids(self):
+        seed = rec.TasteSeed(rec.Artist(SEED, "Favorite"), 12)
+        with patch.object(rec, "_radio_candidates") as radio:
+            for seeds in ([], [seed, seed], [seed] * 4,
+                          [rec.TasteSeed(seed.artist, float("nan"))],
+                          [rec.TasteSeed(seed.artist, 0)]):
+                with self.subTest(seeds=seeds), self.assertRaises(rec.RecommendationError):
+                    rec.personalize(seeds, set(), set())
+            radio.assert_not_called()
+
+    def test_personalized_limits_metadata_and_keeps_partial_results(self):
+        seeds = [rec.TasteSeed(rec.Artist(SEED, "Favorite A"), 5),
+                 rec.TasteSeed(rec.Artist(OTHER, "Favorite B"), 2)]
+        ids = [f"00000000-0000-4000-8000-{i:012d}" for i in range(20, 36)]
+        related = rec.Artist(THIRD, "Related")
+        song = rec.Track(ids[0], "Fresh track", "Related")
+        with patch.object(rec, "_radio_candidates", side_effect=[
+            ([related], ids[:8]), ([related], ids[8:]),
+        ]), patch.object(rec, "retry_tracks", return_value=rec.TrackLoad(
+            [song], (ids[1],), "Some song details are temporarily unavailable.")) as details:
+            result = rec.personalize(seeds, set(), set())
+        details.assert_called_once_with(ids[:8])
+        self.assertEqual(result.tracks, [song])
+        self.assertEqual(result.artists, [related])
+        self.assertIn("temporarily unavailable", result.notice)
+
     def test_search_explicit_query_identity_and_deduplication(self):
         payload = {"artists": [
             {"id": SEED, "name": "Same Name", "disambiguation": "US band", "type": "Group", "country": "US"},

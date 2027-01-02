@@ -2,11 +2,14 @@
 
 MusicBrainz supplies artist identities. ListenBrainz Radio supplies candidates
 based on a single, explicitly selected artist. Recording details come from
-ListenBrainz's bulk metadata API, with MusicBrainz as a fallback. No accounts, audio, or listening
-history are sent or retrieved by this module.
+ListenBrainz's bulk metadata API, with MusicBrainz as a fallback. No accounts, audio, or raw listening history are sent or retrieved.
+Personalized discovery combines explicitly approved artist IDs; listening weights
+and already-heard names are used locally only.
 """
 from collections import OrderedDict
 from dataclasses import dataclass
+from math import isfinite
+from unicodedata import normalize
 from email.utils import parsedate_to_datetime
 import json
 import threading
@@ -433,3 +436,94 @@ def discover(seed_mbid, mode):
         return DiscoveryResult([], [])
     loaded = retry_tracks(recording_ids)
     return DiscoveryResult(artists, loaded.tracks, loaded.track_notice, loaded.pending_recording_ids)
+
+
+MAX_TASTE_SEEDS = 3
+
+
+@dataclass(frozen=True)
+class TasteSeed:
+    artist: Artist
+    minutes: float
+
+
+@dataclass(frozen=True)
+class PersonalizedResult:
+    artists: list[Artist]
+    tracks: list[Track]
+    artist_reasons: dict[str, tuple[str, ...]]
+    track_reasons: dict[str, tuple[str, ...]]
+    notice: str = ""
+
+
+def name_key(value):
+    """Conservative, local name matching; not a recording identity guarantee."""
+    return " ".join(normalize("NFKC", value).casefold().split())
+
+
+def personalize(seeds, heard_artists, heard_tracks):
+    """Combine approved public seed IDs, rank by listening minutes and filter locally.
+
+    At most three radio requests and one bounded recording-detail batch (with
+    the existing metadata fallback). No histories, durations or exclusions leave
+    this function in an API request.
+    """
+    if not 1 <= len(seeds) <= MAX_TASTE_SEEDS:
+        raise RecommendationError("Choose one to three matched artists.")
+    seed_ids = [seed.artist.mbid for seed in seeds]
+    if (any(_mbid(mbid) is None for mbid in seed_ids) or
+            len(set(seed_ids)) != len(seed_ids) or
+            any(not isfinite(seed.minutes) or seed.minutes <= 0 for seed in seeds)):
+        raise RecommendationError("Choose distinct matched artists with positive listening time.")
+    known_artists = {name_key(name) for name in heard_artists}
+    known_artists.update(name_key(seed.artist.name) for seed in seeds)
+    known_tracks = {(name_key(artist), name_key(title)) for artist, title in heard_tracks}
+
+    artist_candidates, artist_sources, track_sources = {}, {}, {}
+    failed = 0
+    for seed in seeds:
+        try:
+            artists, recordings = _radio_candidates(seed.artist.mbid, "Balanced")
+        except RecommendationError:
+            failed += 1
+            continue
+        for artist in artists:
+            if artist.mbid not in seed_ids and name_key(artist.name) not in known_artists:
+                artist_candidates.setdefault(artist.mbid, artist)
+                artist_sources.setdefault(artist.mbid, set()).add(seed.artist.mbid)
+        for recording in recordings:
+            track_sources.setdefault(recording, set()).add(seed.artist.mbid)
+    if failed == len(seeds):
+        raise RecommendationError("Personalized suggestions could not load. Try again in a moment.")
+
+    weights = {seed.artist.mbid: seed.minutes for seed in seeds}
+    def score(sources):
+        return sum(weights[mbid] for mbid in sorted(sources))
+    def reasons(sources):
+        return tuple(seed.artist.name for seed in seeds if seed.artist.mbid in sources)
+
+    ranked_artists = sorted(artist_candidates.values(), key=lambda a: (
+        -score(artist_sources[a.mbid]), name_key(a.name), a.mbid))
+    # Matching by name is deliberately conservative; do not show duplicate search destinations.
+    unique_artists = {}
+    for artist in ranked_artists:
+        unique_artists.setdefault(name_key(artist.name), artist)
+    artists = list(unique_artists.values())[:MAX_ARTISTS]
+    recording_ids = sorted(track_sources, key=lambda mbid: (-score(track_sources[mbid]), mbid))[:MAX_TRACKS]
+    loaded = retry_tracks(recording_ids) if recording_ids else TrackLoad([])
+    ranked_tracks = sorted(
+        (track for track in loaded.tracks
+         if track.mbid in track_sources and
+         (name_key(track.artist_credit), name_key(track.title)) not in known_tracks),
+        key=lambda t: (-score(track_sources[t.mbid]), name_key(t.artist_credit), name_key(t.title), t.mbid))
+    notices = []
+    if failed:
+        notices.append(f"Suggestions loaded for {len(seeds)-failed} of {len(seeds)} matched artists.")
+    if loaded.track_notice:
+        notices.append(loaded.track_notice)
+    return PersonalizedResult(
+        artists, ranked_tracks,
+        {artist.mbid: reasons(artist_sources[artist.mbid]) for artist in artists},
+        {track.mbid: reasons(track_sources[track.mbid]) for track in ranked_tracks},
+        " ".join(notices),
+    )
