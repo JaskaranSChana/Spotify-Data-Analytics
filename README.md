@@ -21,7 +21,7 @@ The activity page shares Overview's metric cards, charcoal panels, compact chart
 | Overview | Listening time, events, unique artists/tracks, active days, streaks, repeat share, daily and monthly trends, equal-window comparison, top rankings; ListenBrainz recent record counts, UTC date/month trends, weekday counts and rankings |
 | Listening activity | Weekday and local-hour heatmap, busiest weekday and peak listening hour by total minutes, estimated listening sessions, weekday totals, session duration distribution |
 | Artists & tracks | Ranked lists with proportional bars, Minutes/Events switch, top 5–25 selector, individual artist metrics and monthly history, favorite tracks, aggregate CSV export |
-| Discover | History-based Made for you suggestions, manual artist search, artist and track suggestions, and Spotify search links powered by MusicBrainz and ListenBrainz Radio; rule-based listening style, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
+| Discover | History-based Made for you suggestions, manual artist search, artist and track suggestions, and Spotify search links powered by MusicBrainz and ListenBrainz Radio; rule-based listening style, music taste evolution, first-observed artists and monthly discovery, rediscovery of declining past favorites, repeat behavior, concentration, effective artist count, skip/shuffle rate where available, platform and end reasons |
 | Data & account | Read-only ListenBrainz recent-listen snapshots, listening-history source, optional-field coverage counts and bars, ZIP/JSON import review and audit, privacy and metric definitions, aggregate CSV exports, confirmed clear or replacement of imported history |
 
 ## Technology and architecture
@@ -64,6 +64,13 @@ Each import accepts up to 20 uploads / 80 MiB total, 80 MiB expanded history, 10
 There is no automatic Spotify account sync. The importer operates on user-selected exports rather than connecting to Spotify's Web API. Real-world export compatibility still needs local verification.
 
 ## Metric definitions and methodological limitations
+
+### Music taste evolution
+
+Discover includes monthly listening-minute shares for up to three highest-minute artists in the selected range, with all selected minutes in each month as the denominator. The diversity line is the effective number of artists (exponential Shannon entropy of all selected artist-minute shares). Months without matching records have undefined values and gaps; edge months may be partial. At least two active months are needed to display trends. All existing date, duration, artist, privacy and timezone filters apply, so results describe the selection, not the listener's complete taste. This analysis uses demo or imported history only.
+
+Compare adjacent 14-, 30-, or 60-day windows ending at the selected end date. Both windows must fit inside the selected dates and have at least 10 selected events on at least three active days. Rising and fading favorites show up to three artists in each direction, ranked by change in listening-time share (percentage points). A change must be at least 3 percentage points, with at least three artist events in the higher-share window. A missing artist in an otherwise eligible window has zero share of those records. These descriptive thresholds are project choices, not statistical significance tests. A rise in share can occur even with lower total minutes. No genre, mood, or preference is inferred.
+
 
 - Listening time is milliseconds played ÷ 60,000. Displayed hours are minutes ÷ 60. Listening events are normalized positive-duration records of at most 24 hours, not Spotify's official qualified-stream metric.
 - Timestamps are event ends in UTC. Local dates and hours derive from the selected time zone; minutes are attributed to the end time, not allocated across bins for long events.

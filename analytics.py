@@ -469,3 +469,67 @@ def compare_windows(df, end, days=30):
                      "minutes": float(window.minutes.sum()), "events": len(window),
                      "artists": window.artist.nunique()})
     return pd.DataFrame(rows)
+
+
+def taste_evolution(df, start, end, limit=3):
+    """Monthly shares of leading artists and effective artist count.
+
+    Months with selected listening have a denominator of all selected minutes.
+    Missing months have undefined shares and diversity, not zero.
+    """
+    periods = pd.period_range(start, end, freq="M")
+    month_index = periods.to_timestamp()
+    scoped = df.loc[df.day.between(pd.Timestamp(start), pd.Timestamp(end))]
+    if scoped.empty:
+        return pd.DataFrame(index=month_index), pd.DataFrame({"month": month_index, "effective_artists": np.nan})
+    grouped = scoped.groupby([scoped.day.dt.to_period("M"), "artist"]).minutes.sum()
+    totals = grouped.groupby(level=0).sum().reindex(periods)
+    totals = totals.where(totals.gt(0))
+    shares = grouped.div(totals, level=0)  # fractional share
+    leading = (scoped.groupby("artist").minutes.sum().rename("minutes").reset_index()
+               .sort_values(["minutes", "artist"], ascending=[False, True]).head(limit))
+    trend = pd.DataFrame(index=month_index)
+    for artist in leading.artist:
+        series = grouped.xs(artist, level="artist").reindex(periods, fill_value=0)
+        trend[artist] = (series / totals * 100).to_numpy()
+    positive = shares[shares.gt(0)]
+    entropy = -(positive * np.log(positive)).groupby(level=0).sum()
+    diversity = pd.DataFrame({"month": month_index,
+                              "effective_artists": np.exp(entropy.reindex(periods)).to_numpy()})
+    return trend, diversity
+
+
+def taste_change(df, start, end, days=30):
+    """Compare equally long adjacent periods using listening-minute share.
+
+    Require 10 selected events and 3 active days in each window. Report only
+    changes of at least 3 percentage points and >=3 artist events in the
+    higher-share period. Return all eligible changes with deterministic order.
+    """
+    if days not in (14, 30, 60):
+        raise ValueError("Unsupported comparison window")
+    columns = ["artist", "previous_share", "recent_share", "change_pp"]
+    empty = pd.DataFrame(columns=columns)
+    end = pd.Timestamp(end)
+    recent_start = end - pd.Timedelta(days=days - 1)
+    previous_start = recent_start - pd.Timedelta(days=days)
+    previous_end = recent_start - pd.Timedelta(days=1)
+    if pd.Timestamp(start) > previous_start:
+        return empty, "short_range"
+    prior = df.loc[df.day.between(previous_start, previous_end)]
+    recent = df.loc[df.day.between(recent_start, end)]
+    if any(len(w) < 10 or w.day.nunique() < 3 or w.minutes.sum() <= 0 for w in (prior, recent)):
+        return empty, "sparse"
+
+    p = prior.groupby("artist").minutes.agg(["sum", "size"])
+    r = recent.groupby("artist").minutes.agg(["sum", "size"])
+    changes = pd.concat([
+        (p["sum"] / p["sum"].sum() * 100).rename("previous_share"),
+        (r["sum"] / r["sum"].sum() * 100).rename("recent_share"),
+        p["size"].rename("previous_events"), r["size"].rename("recent_events")
+    ], axis=1).fillna(0)
+    changes["change_pp"] = changes.recent_share - changes.previous_share
+    rising = changes.change_pp.ge(3 - 1e-9) & changes.recent_events.ge(3)
+    fading = changes.change_pp.le(-3 + 1e-9) & changes.previous_events.ge(3)
+    return (changes.loc[rising | fading].rename_axis("artist").reset_index()[columns]
+            .sort_values(["change_pp", "artist"], ascending=[False, True]).reset_index(drop=True)), "ok"
