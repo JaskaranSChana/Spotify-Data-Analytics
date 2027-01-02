@@ -1259,16 +1259,19 @@ def render_recommendations():
                                         }
                                         st.rerun()
         st.caption("Search sends your entered artist name to MusicBrainz. Recommendations send the selected artist ID "
-                   "and preference to ListenBrainz, then public recording IDs to MusicBrainz for song details. "
+                   "and preference to ListenBrainz, then public recording IDs to ListenBrainz for song details and to "
+                   "MusicBrainz only if details are missing. "
                    "Imported listening history is not sent.")
         with st.expander("How recommendations work"):
             st.write("These suggestions are based on public ListenBrainz Radio data for your chosen artist, not your "
-                     "listening history. MusicBrainz provides the recording titles and artist credits. "
+                     "listening history. ListenBrainz provides recording titles and artist credits, with MusicBrainz "
+                     "as a fallback for missing details. "
                      "Coverage varies, and suggestions may include artists or songs you already know. "
                      "Spotify links are searches, not verified exact track or artist links.")
             st.markdown("[MusicBrainz artist search](https://musicbrainz.org/doc/MusicBrainz_API/Search/ArtistSearch) · "
                         "[MusicBrainz recording search](https://musicbrainz.org/doc/MusicBrainz_API/Search/RecordingSearch) · "
-                        "[ListenBrainz Radio API](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html)")
+                        "[ListenBrainz Radio API](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html) · "
+                        "[ListenBrainz metadata API](https://listenbrainz.readthedocs.io/en/latest/users/api/metadata.html)")
 
 
 # Use the same title sizing and toolbar clearance on every view.
