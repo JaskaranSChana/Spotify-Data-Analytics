@@ -1,4 +1,5 @@
 """Soundprint: an independent, interactive Spotify-history explorer."""
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 
@@ -279,6 +280,7 @@ st.markdown("""
 .st-key-tracks_rank_panel,
 .st-key-artist_explorer,
 .st-key-artist_summary_panel,
+.st-key-made_for_you_panel,
 .st-key-recommendation_panel,
 .st-key-discover_profile,
 .st-key-discover_journey,
@@ -311,6 +313,7 @@ st.markdown("""
 .st-key-tracks_rank_panel h3,
 .st-key-artist_explorer h3,
 .st-key-artist_summary_panel h3,
+.st-key-made_for_you_panel h3,
 .st-key-recommendation_panel h3,
 .st-key-discover_profile h3,
 .st-key-discover_journey h3,
@@ -429,18 +432,18 @@ st.markdown("""
 
 
 /* Discover: artist recommendations and listening-history insights. */
-.st-key-recommendation_panel {
+:is(.st-key-made_for_you_panel, .st-key-recommendation_panel) {
     max-width: 100%;
     container-type: inline-size;
 }
-.st-key-recommendation_panel :is(button, input, [data-baseweb="select"] > div) {
+:is(.st-key-made_for_you_panel, .st-key-recommendation_panel) :is(button, input, [data-baseweb="select"] > div) {
     min-height: 44px;
 }
-.st-key-recommendation_panel [data-baseweb="select"] {
+:is(.st-key-made_for_you_panel, .st-key-recommendation_panel) [data-baseweb="select"] {
     min-width: 0;
 }
 .st-key-rec_preference button { min-height: 44px; }
-.st-key-recommendation_panel [data-testid="stMarkdownContainer"] {
+:is(.st-key-made_for_you_panel, .st-key-recommendation_panel) [data-testid="stMarkdownContainer"] {
     overflow-wrap: anywhere;
 }
 /* The search and results use two columns on wide screens and stack on phones. */
@@ -450,12 +453,12 @@ st.markdown("""
     align-items: end;
     gap: 8px;
 }
-.st-key-rec_result_grid [data-testid="stHorizontalBlock"] {
+:is(.st-key-made_result_grid, .st-key-rec_result_grid) [data-testid="stHorizontalBlock"] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 32px;
 }
-:is(.st-key-rec_search_row, .st-key-rec_result_grid) [data-testid="stColumn"] {
+:is(.st-key-rec_search_row, .st-key-rec_result_grid, .st-key-made_result_grid) [data-testid="stColumn"] {
     max-width: none;
     min-width: 0;
     width: 100% !important;
@@ -506,7 +509,7 @@ st.markdown("""
 .recommendation-list a:hover { color: #36C98F; text-decoration: underline; }
 .recommendation-list a:focus-visible { outline: 2px solid #36C98F; outline-offset: 2px; }
 @container (max-width: 780px) {
-    .st-key-rec_result_grid [data-testid="stHorizontalBlock"] {
+    :is(.st-key-made_result_grid, .st-key-rec_result_grid) [data-testid="stHorizontalBlock"] {
         grid-template-columns: minmax(0, 1fr);
         gap: 16px;
     }
@@ -774,7 +777,8 @@ st.markdown("""
     .st-key-activity_weekday, .st-key-activity_sessions,
     .st-key-artists_rank_panel, .st-key-tracks_rank_panel,
     .st-key-artist_explorer, .st-key-artist_summary_panel,
-    .st-key-recommendation_panel, .st-key-discover_profile, .st-key-discover_journey,
+    .st-key-made_for_you_panel, .st-key-recommendation_panel,
+    .st-key-discover_profile, .st-key-discover_journey,
     .st-key-discover_recent, .st-key-discover_favorites, .st-key-discover_playback,
     .st-key-account_source, .st-key-account_coverage,
     .st-key-account_exports, .st-key-account_privacy,
@@ -801,6 +805,12 @@ st.session_state.setdefault("source_mode", "welcome")
 st.session_state.setdefault("data_revision", 0)
 
 
+def clear_personalized_state():
+    for key in list(st.session_state):
+        if key.startswith("made_"):
+            st.session_state.pop(key, None)
+
+
 def choose_source(mode, go_overview=True):
     """Start a different data source and discard the previous session's import."""
     st.session_state["source_mode"] = mode
@@ -809,6 +819,7 @@ def choose_source(mode, go_overview=True):
     st.session_state.pop("import_audit", None)
     st.session_state.pop("import_preview", None)
     st.session_state.pop("account_pending_action", None)
+    clear_personalized_state()
     if go_overview:
         st.session_state["navigation"] = "Overview"
 
@@ -956,6 +967,7 @@ def render_import():
             st.session_state["imported_history"] = frame
             st.session_state["import_audit"] = audit
             st.session_state["data_revision"] += 1
+            clear_personalized_state()
             clear_import_preview()
             st.rerun()
 
@@ -1133,7 +1145,7 @@ def reset_artist_search():
     reset_artist_results()
 
 
-def recommendation_rows(items, tracks=False):
+def recommendation_rows(items, tracks=False, *, label=None, reasons=None):
     """Render bounded public metadata as readable, keyboard-accessible links."""
     rows = []
     for item in items:
@@ -1141,6 +1153,9 @@ def recommendation_rows(items, tracks=False):
         credit = item.artist_credit if tracks else ""
         query_label = f"{name} by {credit}" if tracks else name
         credit_html = f'<span class="recommendation-credit">{escape(credit)}</span>' if credit else ""
+        related = (reasons or {}).get(item.mbid, ())
+        if related:
+            credit_html += f'<span class="recommendation-credit">Related to {escape(", ".join(related))}</span>'
         rows.append(
             '<li><div class="recommendation-name">'
             f'<strong>{escape(name)}</strong>{credit_html}</div>'
@@ -1151,9 +1166,146 @@ def recommendation_rows(items, tracks=False):
             f'target="_blank" rel="noopener noreferrer" aria-label="MusicBrainz details for '
             f'{escape(query_label, quote=True)}">Details ↗</a></div></li>'
         )
-    label = "Recommended tracks" if tracks else "Recommended artists"
-    st.html(f'<ul class="recommendation-list" aria-label="{label}">{"".join(rows)}</ul>')
+    label = label or ("Recommended tracks" if tracks else "Recommended artists")
+    st.html(f'<ul class="recommendation-list" aria-label="{escape(label, quote=True)}">{"".join(rows)}</ul>')
 
+
+
+def render_made_for_you(df=None, base=None, scope=()):
+    """Explicitly approved, history-based discovery. Demo never triggers a lookup."""
+    with st.container(key="made_for_you_panel"):
+        st.subheader("Made for you")
+        st.write("Discover artists and tracks based on your most-listened-to artists.")
+        if source != "import" or base is None:
+            st.caption(("The demo contains fictional artists. " if source == "demo" else "") +
+                       "Import listening history to personalize recommendations, or use the manual artist search below.")
+            st.button("Import listening history", key="made_import", icon=":material/upload:",
+                      on_click=choose_source, args=("import",))
+            return
+        if df is None or df.empty:
+            st.caption("No listening events match your selection. Adjust Filters to get started.")
+            return
+        # Even when the global private-session filter is enabled, do not use known
+        # private events for discovery or send their artist names.
+        eligible = df.loc[~df.private.fillna(False)]
+        top = artist_summary(eligible)
+        names = {str(row.artist): float(row.minutes) for row in top.head(6).itertuples()
+                 if 0 < len(str(row.artist)) <= rec.MAX_QUERY_LENGTH and row.minutes > 0}
+        if not names:
+            st.caption("No eligible artists in this selection. Known private-session events are excluded here.")
+            return
+        scope_key = sha256(repr((scope, tuple(names.items()))).encode()).hexdigest()[:20]
+        # Discard old recommendation state as soon as the source or filters change.
+        if st.session_state.get("made_scope") != scope_key:
+            for key in list(st.session_state):
+                if key.startswith("made_") and key != "made_for_you_panel":
+                    st.session_state.pop(key, None)
+            st.session_state["made_scope"] = scope_key
+        seeds = st.multiselect(
+            "Choose up to 3 favorite artists", list(names), default=list(names)[:rec.MAX_TASTE_SEEDS],
+            max_selections=rec.MAX_TASTE_SEEDS, key="made_seeds",
+            format_func=lambda name: f"{name} · {names[name]:,.1f} min",
+        )
+        selection = tuple(seeds)
+        st.caption("Matching sends only the selected artist names to MusicBrainz. Finding suggestions sends "
+                   "confirmed public artist IDs to ListenBrainz and public recording IDs to metadata services. "
+                   "Listening times, existing tracks and raw files stay in the running app. "
+                   "Known private events are excluded; unknown privacy flags cannot identify private sessions.")
+        matched = st.session_state.get("made_matches")
+        if matched and matched["selection"] != selection:
+            st.session_state.pop("made_matches", None)
+            st.session_state.pop("made_result", None)
+            matched = None
+        if st.button("Match favorite artists", type="primary" if not matched else "secondary",
+                     key="made_match_button", disabled=not seeds, icon=":material/search:", width="stretch"):
+            matches, errors = {}, {}
+            with st.spinner("Matching your selected artists…"):
+                for name in seeds:
+                    try:
+                        matches[name] = rec.search_artists(name)
+                    except rec.RecommendationError as exc:
+                        errors[name] = str(exc)
+            for key in list(st.session_state):
+                if key.startswith("made_identity_"):
+                    st.session_state.pop(key, None)
+            matched = {"selection": selection, "matches": matches, "errors": errors}
+            st.session_state["made_matches"] = matched
+            st.session_state.pop("made_result", None)
+        if not matched:
+            return
+        approved = []
+        st.caption("Confirm each artist's identity. You can leave uncertain matches unselected.")
+        for i, name in enumerate(seeds):
+            if name in matched["errors"]:
+                st.warning(f"{name}: {matched['errors'][name]}")
+                continue
+            candidates = matched["matches"].get(name, [])
+            if not candidates:
+                st.caption(f"No MusicBrainz matches for {name}.")
+                continue
+            matches = {a.mbid: a for a in candidates}
+            labels = {a.mbid: a.name + (f" — {a.details}" if a.details else "") for a in candidates}
+            counts = {label: list(labels.values()).count(label) for label in labels.values()}
+            labels = {mbid: label if counts[label] == 1 else f"{label} ({mbid[:8]})"
+                      for mbid, label in labels.items()}
+            key = f"made_identity_{sha256(repr((selection, i)).encode()).hexdigest()[:16]}"
+            mbid = st.selectbox(f"Artist match: {name}", list(matches), index=None,
+                                format_func=labels.__getitem__, placeholder="Choose matching artist", key=key)
+            if mbid is not None:
+                approved.append(rec.TasteSeed(matches[mbid], names[name]))
+        unique = len({seed.artist.mbid for seed in approved}) == len(approved)
+        if not unique:
+            st.warning("Select distinct artist identities to continue.")
+        signature = tuple((seed.artist.mbid, seed.minutes) for seed in approved)
+        old = st.session_state.get("made_result")
+        if old and old["signature"] != signature:
+            st.session_state.pop("made_result", None)
+            old = None
+        if st.button("Find personalized recommendations", type="primary", icon=":material/explore:",
+                     key="made_generate", disabled=not approved or not unique, width="stretch"):
+            # Exclusions use the full eligible history, not merely the visible dates.
+            history = base.loc[~base.private.fillna(False)]
+            heard_artists = set(history.artist)
+            heard_tracks = set(zip(history.artist, history.track))
+            with st.spinner("Finding music based on your confirmed artists…"):
+                try:
+                    result = rec.personalize(approved, heard_artists, heard_tracks)
+                    old = {"signature": signature, "result": result}
+                except rec.RecommendationError as exc:
+                    if old and old.get("result"):
+                        old = {**old, "refresh_notice": "Could not refresh. Showing previous suggestions for these artists."}
+                    else:
+                        old = {"signature": signature, "error": str(exc)}
+            st.session_state["made_result"] = old
+        if not old:
+            return
+        if "error" in old:
+            st.error(old["error"])
+            return
+        if old.get("refresh_notice"):
+            st.info(old["refresh_notice"])
+        result = old["result"]
+        st.caption(f"Based on {len(approved)} confirmed favorite artist(s). Suggestions from ListenBrainz "
+                   "are prioritized by the listening time of related favorite artists, not a match probability. "
+                   "Exact known artist names and artist–track pairs are excluded using your full eligible history. "
+                   "Alternate spellings and versions may still appear.")
+        if result.notice:
+            st.info(result.notice)
+        with st.container(key="made_result_grid"):
+            artists_col, tracks_col = st.columns(2, gap="large")
+            with artists_col:
+                st.markdown("**Artists to explore**")
+                if result.artists:
+                    recommendation_rows(result.artists, label="Personalized artists", reasons=result.artist_reasons)
+                else:
+                    st.caption("No new artist names found in this batch. Try a different combination.")
+            with tracks_col:
+                st.markdown("**Tracks to explore**")
+                if result.tracks:
+                    recommendation_rows(result.tracks, tracks=True, label="Personalized tracks", reasons=result.track_reasons)
+                else:
+                    st.caption("No unheard exact artist–track pairs found in this batch. Try a different combination.")
+        st.caption("Spotify links open searches, not verified exact versions. Coverage varies.")
 
 def render_recommendations():
     """Recommendations use explicit public artist lookups only, independent of filters."""
@@ -1261,7 +1413,7 @@ def render_recommendations():
         st.caption("Search sends your entered artist name to MusicBrainz. Recommendations send the selected artist ID "
                    "and preference to ListenBrainz, then public recording IDs to ListenBrainz for song details and to "
                    "MusicBrainz only if details are missing. "
-                   "Imported listening history is not sent.")
+                   "Manual artist search does not use imported listening history.")
         with st.expander("How recommendations work"):
             st.write("These suggestions are based on public ListenBrainz Radio data for your chosen artist, not your "
                      "listening history. ListenBrainz provides recording titles and artist credits, with MusicBrainz "
@@ -1303,6 +1455,7 @@ if not loaded:
     elif section == "Data & account":
         render_account()
     elif section == "Discover":
+        render_made_for_you()
         render_recommendations()
         st.info("Load a listening history to see your listening insights below.")
         welcome_actions("empty_page", primary=False)
@@ -1363,6 +1516,9 @@ if section == "Data & account":
 if start is not None and end is not None:
     st.caption(f"{mode} · {start:%b %d, %Y} – {end:%b %d, %Y} · {zone.replace('_', ' ')}")
 if section == "Discover":
+    scope = (revision, start, end, zone, tuple(selected) if start is not None else (),
+             min_seconds if start is not None else None, include_private)
+    render_made_for_you(df, base, scope)
     render_recommendations()
 
 if selection_message:

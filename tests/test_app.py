@@ -197,6 +197,69 @@ class AppTests(unittest.TestCase):
         self.assertNotIn(title, favorites)
         self.assertEqual({m.label: m.value for m in at.metric}["Unique tracks"], "2")
 
+    def test_made_for_you_only_matches_approved_imported_artists(self):
+        from datetime import date
+        seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Public favorite")
+        suggestion = rec.Artist("00000000-0000-4000-8000-000000000002", "New artist")
+        song = rec.Track("00000000-0000-4000-8000-000000000003", "New song", "New artist")
+        result = rec.PersonalizedResult([suggestion], [song],
+                    {suggestion.mbid: (seed.name,)}, {song.mbid: (seed.name,)})
+        rows = [
+            {"ts": "2026-06-01T12:00:00Z", "ms_played": 180000,
+             "master_metadata_album_artist_name": "Public favorite",
+             "master_metadata_track_name": "Heard song", "incognito_mode": False},
+            {"ts": "2026-06-02T12:00:00Z", "ms_played": 300000,
+             "master_metadata_album_artist_name": "Private favorite",
+             "master_metadata_track_name": "Secret song", "incognito_mode": True},
+            {"ts": "2026-06-03T12:00:00Z", "ms_played": 60000,
+             "master_metadata_album_artist_name": "Another artist",
+             "master_metadata_track_name": "Other song", "incognito_mode": False},
+        ]
+        with patch.object(rec, "search_artists", return_value=[seed]) as lookup, \
+             patch.object(rec, "personalize", return_value=result) as recommend:
+            at = self.start()
+            at.button(key="welcome_demo").click().run()
+            at.radio(key="navigation").set_value("Discover").run()
+            self.assertIn("Made for you", [h.value for h in at.subheader])
+            lookup.assert_not_called()
+            recommend.assert_not_called()
+            at.button(key="made_import").click().run()
+            at.checkbox(key="consent_2").check().run()
+            at.get("file_uploader")[0].upload("history.json", json.dumps(rows).encode(), "application/json").run()
+            at.button(key="analyze_2").click().run()
+            at.button(key="confirm_import_2").click().run()
+            at.radio(key="navigation").set_value("Discover").run()
+            self.assertFalse(at.exception, str(at.exception))
+            next(c for c in at.checkbox if c.label == "Include known private-session events").check().run()
+            self.assertFalse(at.exception, str(at.exception))
+            # Exclude one public artist with date filter, but retain their known
+            # track in the full-history local exclusion set.
+            next(d for d in at.date_input if d.label == "Date range").set_value((date(2026, 6, 1), date(2026, 6, 2))).run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertEqual(at.multiselect(key="made_seeds").value, ["Public favorite"])
+            lookup.assert_not_called()
+            recommend.assert_not_called()
+            at.button(key="made_match_button").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            lookup.assert_called_once_with("Public favorite")
+            self.assertTrue(at.button(key="made_generate").disabled)
+            recommend.assert_not_called()
+            choice = next(s for s in at.selectbox if s.label.startswith("Artist match:"))
+            choice.set_value(seed.mbid).run()
+            self.assertFalse(at.exception, str(at.exception))
+            recommend.assert_not_called()
+            at.button(key="made_generate").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            recommend.assert_called_once_with([rec.TasteSeed(seed, 3.0)],
+                {"Public favorite", "Another artist"},
+                {("Public favorite", "Heard song"), ("Another artist", "Other song")})
+            self.assertIn("Related to Public favorite", self.ranking_html(at, "Personalized artists"))
+            self.assertIn("New song", self.ranking_html(at, "Personalized tracks"))
+            at.multiselect(key="made_seeds").set_value([]).run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertFalse(any("Personalized tracks" in e.proto.body for e in at.get("html")))
+            self.assertEqual(recommend.call_count, 1)
+
     def test_artist_recommendations_require_explicit_actions_and_reset(self):
         seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Example Artist", "US group")
         other = rec.Artist("00000000-0000-4000-8000-000000000002", "Example Artist", "UK singer")
