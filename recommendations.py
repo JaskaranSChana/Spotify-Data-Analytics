@@ -4,7 +4,9 @@ MusicBrainz supplies artist identities and recording metadata. ListenBrainz Radi
 based on a single, explicitly selected artist. No accounts, audio, or listening
 history are sent or retrieved by this module.
 """
+from collections import OrderedDict
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 import json
 import threading
 import time
@@ -22,6 +24,13 @@ MAX_TRACKS = 8
 MAX_RECORDING_RESPONSE_BYTES = 4 * MAX_RESPONSE_BYTES
 _REQUEST_LOCK = threading.Lock()
 _LAST_REQUEST = 0.0
+_MAX_ATTEMPTS = 3
+_MAX_RETRY_WAIT = 5.0
+_RETRY_NOT_BEFORE = {}
+_CACHE_LOCK = threading.Lock()
+_TRACK_CACHE = OrderedDict()
+_CACHE_TTL = 24 * 60 * 60
+_CACHE_CAPACITY = 512
 
 
 class RecommendationError(Exception):
@@ -63,6 +72,14 @@ class DiscoveryResult:
     artists: list[Artist]
     tracks: list[Track]
     track_notice: str = ""
+    pending_recording_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TrackLoad:
+    tracks: list[Track]
+    pending_recording_ids: tuple[str, ...] = ()
+    track_notice: str = ""
 
 
 def _spotify_search(query):
@@ -85,29 +102,64 @@ def _text(value):
     return " ".join(value.split())[:300] if isinstance(value, str) else ""
 
 
+def _retry_after(headers):
+    """Parse either HTTP Retry-After format without shortening a server's wait."""
+    value = headers.get("Retry-After") if headers else None
+    if not value:
+        return 0.0
+    try:
+        return float(max(0, int(value)))
+    except (ValueError, OverflowError):
+        try:
+            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0.0
+
+
 def _json_request(url, service, max_bytes=MAX_RESPONSE_BYTES):
-    """Bound network use and avoid exposing remote error bodies or query text."""
+    """Bound retries, serialize requests, and respect a shared provider cooldown."""
     global _LAST_REQUEST
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    try:
-        # Serialize calls in this app process and space them by at least one second
-        # (MusicBrainz's public API limit). No cross-user query cache or retries.
+    for attempt in range(_MAX_ATTEMPTS):
+        retry_delay = 2.0 ** (attempt + 1)
         with _REQUEST_LOCK:
-            delay = 1.05 - (time.monotonic() - _LAST_REQUEST)
-            if delay > 0:
+            # MusicBrainz limits traffic by source IP; this protects this process.
+            now = time.monotonic()
+            cooldown = _RETRY_NOT_BEFORE.get(service, 0.0) - now
+            if cooldown > _MAX_RETRY_WAIT:
+                raise RecommendationError(f"{service} is busy or rate-limited. Wait a moment and try again.")
+            delay = max(0.0, 1.05 - (now - _LAST_REQUEST), cooldown)
+            if delay:
                 time.sleep(delay)
             _LAST_REQUEST = time.monotonic()
-            with urlopen(request, timeout=8) as response:
-                raw = response.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            raise RecommendationError(f"{service} returned too much data. Try again later.")
+            try:
+                with urlopen(request, timeout=8) as response:
+                    raw = response.read(max_bytes + 1)
+            except HTTPError as exc:
+                transient = exc.code in (429, 500, 502, 503, 504)
+                message = (f"{service} is busy or rate-limited. Wait a moment and try again."
+                           if exc.code in (429, 503) else
+                           f"{service} could not complete the request. Try again later.")
+                if not transient:
+                    raise RecommendationError(message) from None
+                retry_delay = max(retry_delay, _retry_after(exc.headers))
+                # Share throttling cooldown across browser sessions in this process,
+                # including the final failed attempt. Never retry before Retry-After.
+                _RETRY_NOT_BEFORE[service] = time.monotonic() + retry_delay
+            except (URLError, OSError, TimeoutError):
+                message = f"Could not reach {service}. Check your connection or try again later."
+                _RETRY_NOT_BEFORE[service] = time.monotonic() + retry_delay
+            else:
+                _RETRY_NOT_BEFORE.pop(service, None)
+                break
+        if attempt == _MAX_ATTEMPTS - 1 or retry_delay > _MAX_RETRY_WAIT:
+            raise RecommendationError(message)
+        # The next iteration waits under the request lock, not here, so concurrent
+        # requests cannot bypass the provider cooldown.
+    if len(raw) > max_bytes:
+        raise RecommendationError(f"{service} returned too much data. Try again later.")
+    try:
         data = json.loads(raw)
-    except HTTPError as exc:
-        if exc.code == 429 or exc.code == 503:
-            raise RecommendationError(f"{service} is busy or rate-limited. Wait a moment and try again.") from None
-        raise RecommendationError(f"{service} could not complete the request. Try again later.") from None
-    except (URLError, OSError, TimeoutError):
-        raise RecommendationError(f"Could not reach {service}. Check your connection or try again later.") from None
     except (ValueError, UnicodeError, RecursionError):
         raise RecommendationError(f"{service} returned an unreadable response. Try again later.") from None
     if not isinstance(data, dict):
@@ -227,11 +279,10 @@ def _artist_credit(row):
 
 
 def _recording_details(recording_ids):
-    """Resolve only the radio's returned recording IDs using one bounded search."""
+    """Resolve a bounded batch of exact IDs; return validated public metadata by ID."""
     valid = list(dict.fromkeys(mbid for value in recording_ids if (mbid := _mbid(value))))[:MAX_TRACKS]
     if not valid:
-        return []
-    # UUID validation above ensures that only literal IDs enter the search syntax.
+        return {}
     url = "https://musicbrainz.org/ws/2/recording/?" + urlencode({
         "query": " OR ".join(f'rid:"{mbid}"' for mbid in valid),
         "fmt": "json", "limit": len(valid),
@@ -251,28 +302,76 @@ def _recording_details(recording_ids):
         title, credit = _text(row.get("title")), _artist_credit(row)
         if title and credit:
             by_id[mbid] = Track(mbid, title, credit)
-    # Different recordings of the same credited title can otherwise create duplicate
-    # Spotify search destinations. Keep one and retain the identity of that recording.
-    tracks, seen = [], set()
-    for mbid in valid:
-        track = by_id.get(mbid)
-        if track:
-            key = (track.title.casefold(), track.artist_credit.casefold())
-            if key not in seen:
-                tracks.append(track)
-                seen.add(key)
-    return sorted(tracks, key=lambda t: (t.artist_credit.casefold(), t.title.casefold(), t.mbid))
+    return by_id
+
+
+def _cached_tracks(ids):
+    """Cache successful public recording facts only; no user queries or history."""
+    now = time.monotonic()
+    found = {}
+    with _CACHE_LOCK:
+        for mbid in ids:
+            entry = _TRACK_CACHE.get(mbid)
+            if entry is None:
+                continue
+            expires, track = entry
+            if expires <= now:
+                del _TRACK_CACHE[mbid]
+            else:
+                found[mbid] = track
+                _TRACK_CACHE.move_to_end(mbid)
+    return found
+
+
+def _cache_tracks(tracks):
+    with _CACHE_LOCK:
+        expires = time.monotonic() + _CACHE_TTL
+        for mbid, track in tracks.items():
+            _TRACK_CACHE[mbid] = (expires, track)
+            _TRACK_CACHE.move_to_end(mbid)
+        while len(_TRACK_CACHE) > _CACHE_CAPACITY:
+            _TRACK_CACHE.popitem(last=False)
+
+
+def _unique_tracks(tracks):
+    """Avoid duplicate search destinations while retaining exact recording identity."""
+    unique = {}
+    for track in tracks:
+        unique.setdefault((track.title.casefold(), track.artist_credit.casefold()), track)
+    return sorted(unique.values(), key=lambda t: (t.artist_credit.casefold(), t.title.casefold(), t.mbid))
+
+
+def retry_tracks(recording_ids, previous_tracks=()):
+    """Load only unresolved IDs; keep previously verified tracks even on failure."""
+    valid = list(dict.fromkeys(mbid for value in recording_ids if (mbid := _mbid(value))))[:MAX_TRACKS]
+    found = _cached_tracks(valid)
+    previous_ids = {track.mbid for track in previous_tracks}
+    missing = [mbid for mbid in valid if mbid not in found and mbid not in previous_ids]
+    error = ""
+    if missing:
+        try:
+            fetched = _recording_details(missing)
+            _cache_tracks(fetched)
+            found.update(fetched)
+        except RecommendationError as exc:
+            error = str(exc)
+    pending = tuple(mbid for mbid in missing if mbid not in found)
+    tracks = _unique_tracks([*previous_tracks, *(found[mbid] for mbid in valid if mbid in found)])
+    if error:
+        notice = f"Some song details are temporarily unavailable. {error}" if tracks else f"Song details are temporarily unavailable. {error}"
+    elif pending:
+        notice = "Some song details are missing. Retry remaining songs." if tracks else "No song details were returned yet. Retry songs."
+    elif not tracks:
+        notice = "No song details were available for these artists. Try another preference or artist."
+    else:
+        notice = ""
+    return TrackLoad(tracks, pending, notice)
 
 
 def discover(seed_mbid, mode):
-    """Fetch artist suggestions and resolve related track details; preserve partial success."""
+    """Fetch artists once, then resolve their recording IDs independently."""
     artists, recording_ids = _radio_candidates(seed_mbid, mode)
     if not artists:
         return DiscoveryResult([], [])
-    try:
-        tracks = _recording_details(recording_ids)
-    except RecommendationError as exc:
-        return DiscoveryResult(artists, [], f"Song details are temporarily unavailable. {exc}")
-    if not tracks:
-        return DiscoveryResult(artists, [], "No song details were available for these artists. Try another preference or artist.")
-    return DiscoveryResult(artists, tracks)
+    loaded = retry_tracks(recording_ids)
+    return DiscoveryResult(artists, loaded.tracks, loaded.track_notice, loaded.pending_recording_ids)

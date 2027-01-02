@@ -286,6 +286,48 @@ class AppTests(unittest.TestCase):
             self.assertTrue(any("Song details are temporarily unavailable" in e.value for e in at.info))
             self.assertEqual(recommend.call_count, 3)
 
+    def test_recommendation_retry_preserves_artists_and_previous_songs(self):
+        seed = rec.Artist("00000000-0000-4000-8000-000000000001", "Example Artist")
+        related = rec.Artist("00000000-0000-4000-8000-000000000002", "Related")
+        first = rec.Track("00000000-0000-4000-8000-000000000003", "First song", "Related")
+        second = rec.Track("00000000-0000-4000-8000-000000000004", "Second song", "Related")
+        pending = (second.mbid,)
+        with patch.object(rec, "search_artists", return_value=[seed]), patch.object(
+            rec, "discover", side_effect=[
+                rec.DiscoveryResult([related], [first], "Some song details are missing.", pending),
+                rec.RecommendationError("Could not reach ListenBrainz."),
+            ]
+        ) as recommend, patch.object(rec, "retry_tracks", side_effect=[
+            rec.TrackLoad([first], pending, "Song details are temporarily unavailable."),
+            rec.TrackLoad([first, second]),
+        ]) as retry:
+            at = self.start()
+            at.radio(key="navigation").set_value("Discover").run()
+            at.text_input(key="rec_query").set_value("Example Artist").run()
+            at.button(key="rec_search_button").click().run()
+            at.selectbox(key="rec_seed").set_value(seed.mbid).run()
+            at.button(key="rec_find").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("First song", self.ranking_html(at, "Recommended tracks"))
+            self.assertIn("Related", self.ranking_html(at, "Recommended artists"))
+            at.button(key="rec_retry_tracks").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("First song", self.ranking_html(at, "Recommended tracks"))
+            recommend.assert_called_once_with(seed.mbid, "Balanced")
+            retry.assert_called_once_with(pending, [first])
+            at.button(key="rec_retry_tracks").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("Second song", self.ranking_html(at, "Recommended tracks"))
+            self.assertFalse(any(b.key == "rec_retry_tracks" for b in at.button))
+            self.assertEqual(recommend.call_count, 1)
+            at.button(key="rec_find").click().run()
+            self.assertFalse(at.exception, str(at.exception))
+            self.assertIn("Second song", self.ranking_html(at, "Recommended tracks"))
+            self.assertTrue(any("previous results" in e.value for e in at.info))
+            self.assertEqual(recommend.call_count, 2)
+            at.get("button_group")[0].set_value("Explore").run()
+            self.assertFalse(any("Recommended tracks" in e.proto.body for e in at.get("html")))
+
     def test_discover_demo_uses_real_metrics_and_history_suggestions(self):
         at = self.start()
         at.button(key="welcome_demo").click().run()

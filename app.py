@@ -1206,14 +1206,22 @@ def render_recommendations():
                            "Results may overlap.")
                 if st.button("Find recommendations", type="primary", icon=":material/explore:",
                              key="rec_find", disabled=seed is None or preference is None, width="stretch"):
-                    reset_artist_results()
+                    previous = st.session_state.get("rec_result")
+                    if previous and (previous["seed"], previous["preference"]) != (seed, preference):
+                        previous = None
                     with st.spinner("Finding related artists and songs…"):
                         try:
                             discovery = rec.discover(seed, preference)
                             result = {"artists": discovery.artists, "tracks": discovery.tracks,
-                                      "track_notice": discovery.track_notice}
+                                      "track_notice": discovery.track_notice,
+                                      "pending_recording_ids": discovery.pending_recording_ids}
+                            if previous and previous.get("tracks") and not discovery.tracks and discovery.track_notice:
+                                result = {**previous, "refresh_notice": "New song details could not load. Showing your previous suggestions."}
                         except rec.RecommendationError as exc:
-                            result = {"error": str(exc)}
+                            if previous and previous.get("artists"):
+                                result = {**previous, "refresh_notice": f"Could not refresh suggestions. Showing your previous results. {exc}"}
+                            else:
+                                result = {"error": str(exc)}
                     st.session_state["rec_result"] = {"seed": seed, "preference": preference, **result}
                 result = st.session_state.get("rec_result")
                 if result and (result["seed"], result["preference"]) == (seed, preference):
@@ -1222,6 +1230,8 @@ def render_recommendations():
                     elif not result["artists"]:
                         st.info("No related artists were returned for this selection. Try another artist or preference.")
                     else:
+                        if result.get("refresh_notice"):
+                            st.info(result["refresh_notice"])
                         st.caption("Suggestions from ListenBrainz, listed alphabetically, not ranked. "
                                    "Spotify search opens matching names; availability and exact versions may vary.")
                         with st.container(key="rec_result_grid"):
@@ -1233,8 +1243,21 @@ def render_recommendations():
                                 st.markdown("**Recommended tracks**")
                                 if result["tracks"]:
                                     recommendation_rows(result["tracks"], tracks=True)
-                                else:
-                                    st.info(result["track_notice"] or "No song details available for this selection.")
+                                if result["track_notice"]:
+                                    st.info(result["track_notice"])
+                                elif not result["tracks"]:
+                                    st.info("No song details available for this selection.")
+                                if result.get("pending_recording_ids"):
+                                    label = "Retry remaining songs" if result["tracks"] else "Retry songs"
+                                    if st.button(label, key="rec_retry_tracks", icon=":material/refresh:", width="stretch"):
+                                        with st.spinner("Retrying song details…"):
+                                            updated = rec.retry_tracks(result["pending_recording_ids"], result["tracks"])
+                                        st.session_state["rec_result"] = {
+                                            **result, "tracks": updated.tracks,
+                                            "pending_recording_ids": updated.pending_recording_ids,
+                                            "track_notice": updated.track_notice,
+                                        }
+                                        st.rerun()
         st.caption("Search sends your entered artist name to MusicBrainz. Recommendations send the selected artist ID "
                    "and preference to ListenBrainz, then public recording IDs to MusicBrainz for song details. "
                    "Imported listening history is not sent.")
